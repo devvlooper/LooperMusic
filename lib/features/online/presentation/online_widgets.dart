@@ -246,6 +246,7 @@ class _Card extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.onLongPress,
     this.round = false,
     this.isRadio = false,
   });
@@ -253,6 +254,7 @@ class _Card extends StatelessWidget {
   final String title;
   final String? subtitle;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool round;
   final bool isRadio;
 
@@ -263,6 +265,7 @@ class _Card extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(AppRadius.xs),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.s4,
@@ -353,6 +356,12 @@ class OnlineSongCard extends ConsumerWidget {
       title: s.title,
       subtitle: s.artist,
       onTap: () => playOnlineSongs(ref, songs, index),
+      onLongPress: () => showSongOptionsBottomSheet(
+        context: context,
+        ref: ref,
+        song: s.toSong(),
+        showEqualizerAndTechnicalInfoOptions: false,
+      ),
     );
   }
 }
@@ -968,7 +977,7 @@ class _MultiRowTrackItem extends ConsumerWidget {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                icon: Icon(
+                icon: const Icon(
                   Icons.more_vert_rounded,
                   size: 22,
                   color: Colors.white,

@@ -11,7 +11,10 @@ import 'package:looper_player/features/online/data/online_downloader.dart';
 import 'package:looper_player/features/online/data/online_playback.dart';
 import 'package:looper_player/features/online/presentation/online_providers.dart';
 import 'package:looper_player/core/motion/looper_scroll_physics.dart';
+import 'dart:async';
 import 'dart:math' as math;
+
+import 'package:looper_player/features/online/data/ytm_activity.dart';
 
 import 'package:looper_player/core/utils/song_metadata.dart';
 import 'package:flutter/material.dart';
@@ -546,6 +549,15 @@ class _SongOptionsSheetContent extends ConsumerWidget {
                             AppHaptics.light();
                             final videoId = song.videoId!;
                             await NotInterestedStore.hideSong(videoId);
+                            unawaited(YtmActivity.dislike(videoId, true));
+                            if (ref.read(playbackProvider).currentSong?.path ==
+                                song.path) {
+                              unawaited(
+                                ref
+                                    .read(playbackProvider.notifier)
+                                    .skipNext(isManual: false),
+                              );
+                            }
                             ref.invalidate(onlineHomeProvider);
                             if (context.mounted) Navigator.pop(context);
                             ScaffoldMessenger.of(parentContext).showSnackBar(
@@ -558,10 +570,57 @@ class _SongOptionsSheetContent extends ConsumerWidget {
                                     await NotInterestedStore.unhideSong(
                                       videoId,
                                     );
+                                    unawaited(
+                                      YtmActivity.dislike(videoId, false),
+                                    );
                                     ref.invalidate(onlineHomeProvider);
                                   },
                                 ),
                               ),
+                            );
+                          },
+                        ),
+                      if (song.isOnline &&
+                          song.videoId != null &&
+                          ref.read(isOnlineConnectedProvider))
+                        Builder(
+                          builder: (context) {
+                            final histMatch =
+                                (ref
+                                            .read(onlineAccountHistoryProvider)
+                                            .value ??
+                                        const [])
+                                    .where(
+                                      (h) =>
+                                          h.videoId == song.videoId &&
+                                          h.feedbackToken != null,
+                                    )
+                                    .firstOrNull;
+                            if (histMatch == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return MenuOptionTile(
+                              label: l10n.removeFromYouTubeHistory,
+                              icon: LucideIcons.history,
+                              iconColor: Colors.white70,
+                              onTap: () async {
+                                AppHaptics.light();
+                                await YtmActivity.sendFeedback(
+                                  histMatch.feedbackToken!,
+                                  removedHistoryVideoId: song.videoId,
+                                );
+                                if (context.mounted) Navigator.pop(context);
+                                ScaffoldMessenger.of(
+                                  parentContext,
+                                ).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      l10n.removedFromYouTubeHistory,
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              },
                             );
                           },
                         ),
@@ -911,6 +970,12 @@ class _PlayerSongOptionsSheet extends _SongOptionsSheetContent {
             AppHaptics.light();
             final videoId = song.videoId!;
             await NotInterestedStore.hideSong(videoId);
+            unawaited(YtmActivity.dislike(videoId, true));
+            if (ref.read(playbackProvider).currentSong?.path == song.path) {
+              unawaited(
+                ref.read(playbackProvider.notifier).skipNext(isManual: false),
+              );
+            }
             ref.invalidate(onlineHomeProvider);
             if (context.mounted) Navigator.pop(context);
             if (!parentContext.mounted) return;
@@ -922,6 +987,7 @@ class _PlayerSongOptionsSheet extends _SongOptionsSheetContent {
                   label: l10n.undo,
                   onPressed: () async {
                     await NotInterestedStore.unhideSong(videoId);
+                    unawaited(YtmActivity.dislike(videoId, false));
                     ref.invalidate(onlineHomeProvider);
                   },
                 ),
@@ -929,6 +995,28 @@ class _PlayerSongOptionsSheet extends _SongOptionsSheetContent {
             );
           },
         ),
+      if (song.isOnline &&
+          song.videoId != null &&
+          ref.read(isOnlineConnectedProvider))
+        if ((ref.read(onlineAccountHistoryProvider).value ?? const [])
+                .where(
+                  (h) => h.videoId == song.videoId && h.feedbackToken != null,
+                )
+                .firstOrNull
+            case final histMatch?)
+          _rowTile(
+            const Icon(LucideIcons.history, size: 18, color: Colors.white),
+            l10n.removeFromYouTubeHistory,
+            () async {
+              AppHaptics.light();
+              await YtmActivity.sendFeedback(
+                histMatch.feedbackToken!,
+                removedHistoryVideoId: song.videoId,
+              );
+              if (context.mounted) Navigator.pop(context);
+              snack(l10n.removedFromYouTubeHistory);
+            },
+          ),
       if (song.isOnline &&
           song.artist != null &&
           song.artist!.trim().isNotEmpty)

@@ -470,7 +470,9 @@ class Library extends _$Library {
     song.isFavorite = newFavorite;
     final videoId = song.videoId;
     if (song.isOnline && videoId != null) {
-      unawaited(YtmActivity.like(videoId, newFavorite));
+      unawaited(
+        YtmActivity.like(videoId, newFavorite, song: song.toOnlineSong()),
+      );
     }
 
     try {
@@ -508,7 +510,7 @@ class Library extends _$Library {
     for (final s in songs) {
       final videoId = s.videoId;
       if (s.isOnline && videoId != null && s.isFavorite != value) {
-        unawaited(YtmActivity.like(videoId, value));
+        unawaited(YtmActivity.like(videoId, value, song: s.toOnlineSong()));
       }
     }
     await OnlinePlayback.persist(songs);

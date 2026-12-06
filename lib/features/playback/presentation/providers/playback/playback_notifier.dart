@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:home_widget/home_widget.dart';
+import 'package:looper_player/ui/widgets/common/optimized_image.dart' show artFile;
 import 'package:looper_player/core/utils/logger_helper.dart';
 import 'package:looper_player/core/services/audio/android_audio_focus_manager.dart';
 import 'package:looper_player/core/services/storage/media_store_write_service.dart';
@@ -34,6 +35,7 @@ import 'package:looper_player/core/utils/l10n.dart';
 import 'package:looper_player/features/online/data/innertube.dart';
 import 'package:looper_player/features/online/data/taste_profile_store.dart';
 import 'package:looper_player/features/online/data/online_cache.dart';
+import 'package:looper_player/features/online/data/online_downloader.dart';
 import 'package:looper_player/features/sources/data/source_resolver.dart';
 import 'package:looper_player/features/online/data/online_settings.dart';
 import 'package:looper_player/features/online/data/online_playback.dart';
@@ -2236,7 +2238,9 @@ class Playback extends _$Playback {
     _updateNotification();
     final videoId = song.videoId;
     if (song.isOnline && videoId != null) {
-      unawaited(YtmActivity.like(videoId, newFavoriteState));
+      unawaited(
+        YtmActivity.like(videoId, newFavoriteState, song: song.toOnlineSong()),
+      );
     }
 
     // Persist to database safely
@@ -2948,7 +2952,16 @@ class Playback extends _$Playback {
       );
       await HomeWidget.saveWidgetData<String>('lyrics', currentLine);
       await HomeWidget.saveWidgetData<String>('nextLyrics', nextLine);
-      await HomeWidget.saveWidgetData<String>('artPath', song?.artPath ?? '');
+      // Widgets decode a local file only; online songs keep a thumbnail URL.
+      var artPath = song?.artPath ?? '';
+      if (artPath.startsWith('http')) {
+        try {
+          artPath = (await artFile(artPath)).path;
+        } catch (_) {
+          artPath = '';
+        }
+      }
+      await HomeWidget.saveWidgetData<String>('artPath', artPath);
       await HomeWidget.saveWidgetData<int>('accentColor', accentColor);
       await HomeWidget.saveWidgetData<int>(
         'position',

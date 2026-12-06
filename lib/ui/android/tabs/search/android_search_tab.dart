@@ -1,7 +1,8 @@
 import 'package:looper_player/core/motion/looper_scroll_physics.dart';
 import 'package:looper_player/features/online/presentation/online_widgets.dart';
 import 'package:looper_player/features/online/data/parsers.dart'
-    show CollectionKind;
+    show CollectionKind, OnlineSuggestion;
+import 'package:looper_player/features/online/data/ytm_activity.dart';
 import 'package:looper_player/features/online/presentation/online_providers.dart';
 import 'package:looper_player/features/library/data/services/artist_catalog.dart';
 import 'package:looper_player/core/providers/collection_navigation.dart';

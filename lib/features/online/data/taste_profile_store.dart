@@ -142,6 +142,9 @@ abstract final class TasteProfileStore {
     final accAlbums = useAccount
         ? await AccountDataSync.getAccountAlbums()
         : const <OnlineCollection>[];
+    final accArtists = useAccount
+        ? await AccountDataSync.getAccountArtists()
+        : const <OnlineCollection>[];
     final likedPaths = {for (final s in accLikes) 'yt:${s.videoId}'};
     final localEventPaths = {for (final e in events) e.songPath};
     final now = DateTime.now();
@@ -203,6 +206,7 @@ abstract final class TasteProfileStore {
     final tasteDTO = TasteInputDTO(
       artists: {
         for (final a in taste.artists) a.name,
+        for (final c in accArtists) c.title,
         for (final c in accAlbums) ...c.artists,
       }.toList(),
       genres: taste.genres,

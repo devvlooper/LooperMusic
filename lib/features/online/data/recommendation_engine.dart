@@ -4,9 +4,12 @@ import 'package:isar_community/isar.dart';
 import 'package:looper_player/core/services/storage/db_service.dart';
 import 'package:looper_player/core/services/storage/local_json_store.dart';
 import 'package:looper_player/core/utils/logger_helper.dart';
+import 'package:looper_player/features/microg/data/account_auth.dart';
+import 'package:looper_player/features/online/data/account_data_sync.dart';
 import 'package:looper_player/features/online/data/not_interested_store.dart';
 import 'package:looper_player/features/online/data/online_api.dart';
 import 'package:looper_player/features/online/data/online_cache.dart';
+import 'package:looper_player/features/online/data/online_settings.dart';
 import 'package:looper_player/features/online/data/parsers.dart';
 import 'package:looper_player/features/online/data/taste_profile_engine.dart';
 import 'package:looper_player/features/online/data/taste_profile_store.dart';
@@ -107,6 +110,21 @@ abstract final class RecommendationEngine {
           results.addAll(s);
         } catch (_) {}
         if (fresh() >= limit) break;
+      }
+    }
+
+    if (fresh() < limit &&
+        AccountAuth.instance.signedIn &&
+        OnlineSettingsNotifier.current.useAccount) {
+      final liked = (await AccountDataSync.getAccountFavorites()).toList()
+        ..shuffle();
+      results.addAll(liked.take(6));
+      if (liked.isNotEmpty && fresh() < limit) {
+        try {
+          results.addAll(
+            await OnlineApi.radio(liked.first.videoId, automatic: true),
+          );
+        } catch (_) {}
       }
     }
 
@@ -267,6 +285,121 @@ abstract final class RecommendationEngine {
       hiddenSongs: NotInterestedStore.hiddenSongIds,
       limit: songs.length,
     );
+  }
+
+  /// Songs suggested to add to a YouTube playlist, seeded from the
+  /// playlist's own radio/tracks plus the user's YouTube Liked Music & taste.
+  static Future<List<OnlineSong>> playlistSuggestions({
+    String? playlistId,
+    List<OnlineSong> existingSongs = const [],
+    int limit = 15,
+  }) async {
+    await NotInterestedStore.load();
+    final snapshot = await TasteProfileStore.getOrBuild();
+    final existingIds = {for (final s in existingSongs) s.videoId};
+    final pool = <OnlineSong>[];
+
+    final sources = <Future<List<OnlineSong>>>[];
+    final rawPl = playlistId != null && playlistId.startsWith('VL')
+        ? playlistId.substring(2)
+        : playlistId;
+    if (rawPl != null && rawPl.isNotEmpty) {
+      sources.add(
+        _safe(() => OnlineApi.radioPlaylist('RDAMPL$rawPl', automatic: true)),
+      );
+    }
+    if (existingSongs.isNotEmpty) {
+      final picks = (existingSongs.toList()..shuffle()).take(2);
+      for (final s in picks) {
+        sources.add(_safe(() => OnlineApi.radio(s.videoId, automatic: true)));
+      }
+    } else if (snapshot.topOnlineIds.isNotEmpty) {
+      sources.add(
+        _safe(
+          () => OnlineApi.radio(snapshot.topOnlineIds.first, automatic: true),
+        ),
+      );
+    } else {
+      for (final a in snapshot.topArtists.take(2)) {
+        sources.add(_songs('$a songs'));
+      }
+    }
+
+    final fetched = await Future.wait(sources);
+    pool.addAll(_interleave(fetched, limit * 3));
+
+    if (AccountAuth.instance.signedIn &&
+        OnlineSettingsNotifier.current.useAccount) {
+      final favs = (await AccountDataSync.getAccountFavorites()).toList()
+        ..shuffle();
+      pool.addAll(favs.take(limit));
+    }
+
+    final candidates = [
+      for (final s in pool)
+        if (!existingIds.contains(s.videoId) &&
+            s.videoType != videoTypeFanUpload &&
+            !NotInterestedStore.isBlocked(s))
+          s,
+    ];
+    final ranked = rankCandidates(
+      candidates,
+      snapshot,
+      recentPaths: await _recentSongPaths(days: 1),
+      blockedArtists: NotInterestedStore.blockedArtists,
+      hiddenSongs: NotInterestedStore.hiddenSongIds,
+      limit: limit * 2,
+    );
+    final seen = <String>{};
+    return [
+      for (final s in ranked)
+        if (seen.add(s.videoId)) s,
+    ].take(limit).toList();
+  }
+
+  /// Builds a fresh queue seeded directly from the user's YouTube Liked Music,
+  /// account taste, and radio picks.
+  static Future<List<Song>> accountQueueSeed({int limit = 25}) async {
+    await NotInterestedStore.load();
+    final snapshot = await TasteProfileStore.getOrBuild();
+    final pool = <OnlineSong>[];
+
+    if (AccountAuth.instance.signedIn &&
+        OnlineSettingsNotifier.current.useAccount) {
+      final favs = (await AccountDataSync.getAccountFavorites()).toList()
+        ..shuffle();
+      pool.addAll(favs.take(10));
+      if (favs.isNotEmpty) {
+        pool.addAll(
+          await _safe(() => OnlineApi.radio(favs.first.videoId, automatic: true)),
+        );
+      }
+    }
+
+    final profile = TasteProfile(
+      topArtists: snapshot.topArtists,
+      topOnlineIds: snapshot.topOnlineIds,
+      recentSearches: snapshot.recentSearches,
+      genres: snapshot.genres,
+      profiles: snapshot.profiles,
+    );
+    if (pool.length < limit) {
+      pool.addAll(await forYou(profile));
+    }
+
+    final ranked = rankCandidates(
+      pool,
+      snapshot,
+      recentPaths: await _recentSongPaths(days: 1),
+      blockedArtists: NotInterestedStore.blockedArtists,
+      hiddenSongs: NotInterestedStore.hiddenSongIds,
+      limit: limit * 2,
+    );
+    final seen = <String>{};
+    return [
+      for (final s in ranked)
+        if (seen.add(s.videoId)) s.toSong(),
+    ].take(limit).toList();
   }
 
   static Future<Set<String>> _recentSongPaths({int days = 3}) async {

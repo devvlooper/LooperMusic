@@ -7,8 +7,10 @@ import 'package:looper_player/features/microg/data/microg_platform.dart';
 import 'package:looper_player/features/microg/domain/auth_state.dart';
 import 'package:looper_player/features/online/data/account_data_sync.dart';
 import 'package:looper_player/features/online/data/online_api.dart';
+import 'package:looper_player/features/online/data/sync_queue.dart';
 import 'package:looper_player/features/online/data/taste_profile_store.dart';
 import 'package:looper_player/features/online/data/taste_store.dart';
+import 'package:looper_player/features/online/data/ytm_activity.dart';
 import 'package:looper_player/features/online/presentation/online_providers.dart';
 import 'package:looper_player/features/settings/presentation/providers/settings_notifier.dart';
 import 'package:looper_player/features/settings/presentation/screens/account_view.dart'
@@ -18,10 +20,12 @@ import 'package:looper_player/features/settings/presentation/screens/account_vie
 class AuthNotifier extends Notifier<AuthState> {
   @override
   AuthState build() {
+    YtmActivity.ensureInitialized();
     final source = AccountAuth.instance.state;
     void listener() {
       state = source.value;
       if (source.value.status == AuthStatus.signedIn) {
+        unawaited(SyncQueue.instance.onSessionReady());
         unawaited(_syncAccountData());
       }
     }
@@ -31,6 +35,7 @@ class AuthNotifier extends Notifier<AuthState> {
     unawaited(
       AccountAuth.instance.restore().then((_) {
         if (AccountAuth.instance.signedIn) {
+          unawaited(SyncQueue.instance.onSessionReady());
           unawaited(_syncAccountData());
           unawaited(_adoptAccountPhoto());
         }
@@ -119,6 +124,7 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> signOut() async {
     await AccountAuth.instance.signOut();
+    await SyncQueue.instance.clear();
     await AccountDataSync.clear();
     unawaited(ref.read(onlineHomeProvider.notifier).refresh());
   }
