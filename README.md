@@ -330,22 +330,7 @@ Releases are built by the **Build and Release** workflow (manual, `workflow_disp
 ---
 
 <a id="contributors"></a>
-## Credits
 
-### Team
-* **Nilesh Suthar** — development
-* **Karan Suthar** — design
-
-### Thanks
-* **[Vinyzu](https://github.com/Vinyzu)** for the dashboard playlists row, the playlist cover collages and the German translations
-* **[YouTutosJeff](https://www.youtube.com/@YouTutosJeff)** for featuring Looper in [10 Mejores APLICACIONES Android 2026](https://youtu.be/KnoETY34sgk)
-* Everyone who reports bugs, suggests features and shares Looper with friends
-
-### Online streaming
-* **[Koda](https://github.com/Ivorisnoob/Koda)** by Ivorisnoob: its documented InnerTube findings and failure history shaped Looper's stream resolver and cache. Looper's Dart implementation was written from those notes, not from Koda's Kotlin.
-* **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**: reference for client identities and stream resolution.
-* **[Inzx](https://github.com/nirmaleeswar30/Inzx)**: reference for AutoEQ and several lyrics sources.
-* **[microG](https://microg.org)** and **[ReVanced GmsCore](https://github.com/ReVanced/GmsCore)**: account sign-in on Android without Google Play Services.
 
 ### Lyrics Sources
 Online lyrics come from these services and projects. Lyrics belong to their artists and rights holders and are fetched for personal display only.
@@ -357,16 +342,6 @@ Online lyrics come from these services and projects. Lyrics belong to their arti
 * **[MusicBrainz](https://musicbrainz.org)**: finds each song's ISRC so lrc.red can match it (open music database, CC0 data)
 * **[am-lyrics](https://github.com/binimum/am-lyrics)** by binimum (MPL-2.0): inspired Looper's word-synced lyrics support. No code was copied; Looper's Dart implementation was written from the lyrics formats.
 * **[Morphe Patches](https://github.com/MorpheApp/morphe-patches)** (GPL-3.0): reference for the NetEase, KuGou, Musixmatch and Lyricify lookups and their lyrics formats.
-
----
-
-## Support
-
-Looper Music is free and open source. If you enjoy it, you can help by starring the repo, sharing it, or supporting us on Ko-fi:
-
-<a href="https://ko-fi.com/L2L124TL7L">
-  <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Looper on Ko-fi" />
-</a>
 
 ---
 
@@ -385,7 +360,7 @@ If you fork, redistribute, or build another copy of Looper Music, please give cr
 
 <a href="https://www.star-history.com/?repos=devvlooper%2FLooperMusic&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=devvlooper/LooperMusic&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: red)" srcset="https://api.star-history.com/chart?repos=devvlooper/LooperMusic&type=date&theme=dark&legend=top-left" />
    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=devvlooper/LooperMusic&type=date&legend=top-left" />
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=devvlooper/LooperMusic&type=date&legend=top-left" />
  </picture>
@@ -394,9 +369,3 @@ If you fork, redistribute, or build another copy of Looper Music, please give cr
 ---
 
 <a id="contact"></a>
-## Contact
-
-Found a bug or want a feature? Open an [issue](https://github.com/devvlooper/LooperMusic/issues), or come say hi:
-
-[![Telegram](https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/looperPlayer)
-[![Discord](https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/9nFHhg94wn)
