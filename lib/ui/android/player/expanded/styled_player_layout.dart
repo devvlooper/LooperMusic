@@ -62,6 +62,7 @@ import 'package:looper_player/ui/widgets/player/quality_badge.dart';
 
 import 'package:looper_player/core/theme/app_tokens.dart';
 import 'package:looper_player/features/settings/domain/progress_bar_style.dart';
+import 'package:looper_player/ui/widgets/player/seek/song_pulse.dart';
 import 'package:looper_player/ui/widgets/player/styled_seek_track.dart';
 part 'studio_player_layout.dart';
 part 'art_blur_background.dart';
@@ -4675,20 +4676,18 @@ class _ArcSeekBarState extends ConsumerState<_ArcSeekBar>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          RepaintBoundary(
-            child: CustomPaint(
-              painter: _ArcPainter(
-                color: ref.watch(_fullAccentColorProvider),
+          _ArcBar(
+              fraction: f,
+              dragging: dragFraction != null,
+              scale: s,
+              arc: SeekArc(
                 center: _center,
                 rx: widget.rx * sx,
                 ry: widget.ry * s,
-                stroke: 6.5 * s,
-                fraction: f,
                 startDeg: widget.startDeg,
                 endDeg: widget.endDeg,
               ),
             ),
-          ),
           label(UiUtils.formatPlaybackDuration(shown), widget.leftLabel, 40.05),
           label(
             UiUtils.formatTotalOrRemaining(
@@ -4702,6 +4701,60 @@ class _ArcSeekBarState extends ConsumerState<_ArcSeekBar>
             -40.6,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The bar along a curve: the plain arc (swelling with the beat while Wave
+/// styles are on), or the picked design bent to it.
+class _ArcBar extends ConsumerWidget {
+  final double fraction;
+  final bool dragging;
+  final double scale;
+  final SeekArc arc;
+
+  const _ArcBar({
+    required this.fraction,
+    required this.dragging,
+    required this.scale,
+    required this.arc,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final style = ref.watch(
+      settingsProvider.select(ProgressBarStyle.fromSettings),
+    );
+    final color = ref.watch(_fullAccentColorProvider);
+    if (style.hasCustomDesign) {
+      return StyledSeekTrack.curved(
+        design: style.design,
+        fraction: fraction,
+        isPlaying: ref.watch(playbackProvider.select((p) => p.isPlaying)),
+        activeColor: color,
+        inactiveOpacity: style.inactiveOpacity,
+        scale: scale,
+        arc: arc,
+        dragging: dragging,
+      );
+    }
+    return RepaintBoundary(
+      child: BeatBuilder(
+        enabled: style.wave,
+        builder: (context, beat) => CustomPaint(
+          size: Size.infinite,
+          painter: _ArcPainter(
+            color: color,
+            center: arc.center,
+            rx: arc.rx,
+            ry: arc.ry,
+            stroke: 6.5 * scale * (1 + 0.4 * beat),
+            fraction: fraction,
+            startDeg: arc.startDeg,
+            endDeg: arc.endDeg,
+          ),
+        ),
       ),
     );
   }
@@ -4761,6 +4814,7 @@ class _ArcPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ArcPainter old) =>
       old.fraction != fraction ||
+      old.stroke != stroke ||
       old.color != color ||
       old.center != center ||
       old.rx != rx ||
@@ -4827,7 +4881,11 @@ class _LinearSeekRowState extends ConsumerState<_LinearSeekRow>
                 onHorizontalDragEnd: (_) => scrubEnd(),
                 onHorizontalDragCancel: scrubEnd,
                 child: Center(
-                  child: Container(
+                  child: BeatBuilder(
+                    enabled: pbStyle.wave,
+                    builder: (context, beat) => Transform.scale(
+                      scaleY: 1 + 0.4 * beat,
+                      child: Container(
                     height: widget.barHeight * s,
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.15),
@@ -4846,6 +4904,8 @@ class _LinearSeekRowState extends ConsumerState<_LinearSeekRow>
                           ),
                         ),
                       ),
+                    ),
+                  ),
                     ),
                   ),
                 ),
@@ -6426,18 +6486,16 @@ class _LandscapeArcSeekBarState extends ConsumerState<_LandscapeArcSeekBar>
           fit: StackFit.expand,
           clipBehavior: Clip.none,
           children: [
-            RepaintBoundary(
-              child: CustomPaint(
-                painter: _ArcPainter(
-                  color: ref.watch(_fullAccentColorProvider),
-                  center: c,
-                  rx: _rx * s,
-                  ry: _ry * s,
-                  stroke: 6.5 * s,
-                  fraction: f,
-                  startDeg: _startDeg,
-                  endDeg: _endDeg,
-                ),
+            _ArcBar(
+              fraction: f,
+              dragging: dragFraction != null,
+              scale: s,
+              arc: SeekArc(
+                center: c,
+                rx: _rx * s,
+                ry: _ry * s,
+                startDeg: _startDeg,
+                endDeg: _endDeg,
               ),
             ),
             label(
@@ -6575,20 +6633,18 @@ class _LyricsArcControlsState extends ConsumerState<LyricsArcControls>
                         scrubUpdate(fractionAt(d.localPosition)),
                     onHorizontalDragEnd: (_) => scrubEnd(),
                     onHorizontalDragCancel: scrubEnd,
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        painter: _ArcPainter(
-                          color: ref.watch(_fullAccentColorProvider),
-                          center: center,
-                          rx: _rx * s,
-                          ry: _ry * s,
-                          stroke: 6.5 * s,
-                          fraction: f,
-                          startDeg: _startDeg,
-                          endDeg: _endDeg,
-                        ),
-                      ),
-                    ),
+                    child: _ArcBar(
+              fraction: f,
+              dragging: dragFraction != null,
+              scale: s,
+              arc: SeekArc(
+                center: center,
+                rx: _rx * s,
+                ry: _ry * s,
+                startDeg: _startDeg,
+                endDeg: _endDeg,
+              ),
+            ),
                   ),
                 ),
               ),

@@ -50,7 +50,7 @@ class VisualizerFrame {
 /// (2026-12: ROC AUC 0.82 on songs left out of the fit, about 74% of moments
 /// right). A lead instrument in the centre can still pass for a voice.
 class VisualizerAnalyzer {
-  VisualizerAnalyzer(SpectrumSettings bands)
+  VisualizerAnalyzer(SpectrumSettings bands, {this.hearsVoice = true})
     : _bands = BandProcessor(bands),
       _mid = BandProcessor(_fine),
       _side = BandProcessor(_fine);
@@ -64,6 +64,10 @@ class VisualizerAnalyzer {
     maxDb: 0,
   );
   static const int _notes = 73; // quarter tones, 110 to 880 Hz
+
+  /// Off for listeners that only follow the beat: the voice is most of the
+  /// work.
+  final bool hearsVoice;
 
   final BandProcessor _bands;
   final BandProcessor _mid;
@@ -86,7 +90,7 @@ class VisualizerAnalyzer {
     _keepTime(pcm, fresh);
     _last = pcm;
 
-    final _Voice voice = _voiceIn(pcm);
+    final _Voice voice = hearsVoice ? _voiceIn(pcm) : _voice;
     final List<VisualizerFrame> frames = [];
     // After a hole in the audio the first step fills the whole FFT, so it
     // never spans the hole.

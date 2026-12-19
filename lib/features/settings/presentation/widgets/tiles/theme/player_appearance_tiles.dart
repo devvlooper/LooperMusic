@@ -44,6 +44,14 @@ class ProgressBarStyleTile extends ConsumerWidget {
       ProgressBarDesign.morse => l10n.progressDesignMorse,
       ProgressBarDesign.stretchPill => l10n.progressDesignStretchPill,
       ProgressBarDesign.bowedString => l10n.progressDesignBowedString,
+      ProgressBarDesign.marble => l10n.progressDesignMarble,
+      ProgressBarDesign.constellation => l10n.progressDesignConstellation,
+      ProgressBarDesign.tide => l10n.progressDesignTide,
+      ProgressBarDesign.chapters => l10n.progressDesignChapters,
+      ProgressBarDesign.skyline => l10n.progressDesignSkyline,
+      ProgressBarDesign.zip => l10n.progressDesignZip,
+      ProgressBarDesign.slinky => l10n.progressDesignSlinky,
+      ProgressBarDesign.meadow => l10n.progressDesignMeadow,
     };
     return ListTile(
       title: Text(l10n.progressBarStyle, style: _tileTitleStyle()),

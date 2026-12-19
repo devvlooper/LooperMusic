@@ -1378,11 +1378,17 @@ class _StudioSeekState extends ConsumerState<_StudioSeek>
                   height: 24 * s,
                   child: Center(
                     child: _seekHero(
-                      _studioTrack(
-                        f,
-                        s,
-                        thick: _touching || dragFraction != null,
-                        fillColor: ref.watch(_fullAccentColorProvider),
+                      BeatBuilder(
+                        enabled: pbStyle.wave,
+                        builder: (context, beat) => Transform.scale(
+                          scaleY: 1 + 0.4 * beat,
+                          child: _studioTrack(
+                            f,
+                            s,
+                            thick: _touching || dragFraction != null,
+                            fillColor: fillColor,
+                          ),
+                        ),
                       ),
                     ),
                   ),

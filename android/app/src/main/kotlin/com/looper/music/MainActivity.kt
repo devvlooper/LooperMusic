@@ -596,6 +596,9 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SecretBox.CHANNEL)
             .setMethodCallHandler(SecretBox::onMethodCall)
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SongShape.CHANNEL)
+            .setMethodCallHandler(SongShape::onMethodCall)
+
         val launcherIcons = LauncherIcons(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LauncherIcons.CHANNEL)
             .setMethodCallHandler(launcherIcons::onMethodCall)

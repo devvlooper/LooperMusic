@@ -36,6 +36,14 @@ IconData _designIcon(ProgressBarDesign design) => switch (design) {
   ProgressBarDesign.morse => LucideIcons.gripHorizontal,
   ProgressBarDesign.stretchPill => LucideIcons.minus,
   ProgressBarDesign.bowedString => LucideIcons.gitCommitHorizontal,
+  ProgressBarDesign.marble => LucideIcons.circleDot,
+  ProgressBarDesign.constellation => LucideIcons.sparkles,
+  ProgressBarDesign.tide => LucideIcons.droplets,
+  ProgressBarDesign.chapters => LucideIcons.galleryHorizontal,
+  ProgressBarDesign.skyline => LucideIcons.building2,
+  ProgressBarDesign.zip => LucideIcons.chevronsLeftRight,
+  ProgressBarDesign.slinky => LucideIcons.rotate3d,
+  ProgressBarDesign.meadow => LucideIcons.sprout,
 };
 
 String _designLabel(AppLocalizations l10n, ProgressBarDesign design) =>
@@ -47,6 +55,14 @@ String _designLabel(AppLocalizations l10n, ProgressBarDesign design) =>
       ProgressBarDesign.morse => l10n.progressDesignMorse,
       ProgressBarDesign.stretchPill => l10n.progressDesignStretchPill,
       ProgressBarDesign.bowedString => l10n.progressDesignBowedString,
+      ProgressBarDesign.marble => l10n.progressDesignMarble,
+      ProgressBarDesign.constellation => l10n.progressDesignConstellation,
+      ProgressBarDesign.tide => l10n.progressDesignTide,
+      ProgressBarDesign.chapters => l10n.progressDesignChapters,
+      ProgressBarDesign.skyline => l10n.progressDesignSkyline,
+      ProgressBarDesign.zip => l10n.progressDesignZip,
+      ProgressBarDesign.slinky => l10n.progressDesignSlinky,
+      ProgressBarDesign.meadow => l10n.progressDesignMeadow,
     };
 
 /// Progress bar style sheet matching the song options menu sheet

@@ -1,19 +1,61 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/theme/app_tokens.dart';
 import 'package:looper_player/core/utils/motion.dart';
+import 'package:looper_player/features/library/domain/models/models.dart';
+import 'package:looper_player/features/playback/data/song_shape.dart';
+import 'package:looper_player/features/playback/presentation/providers/playback/playback_notifier.dart';
 import 'package:looper_player/features/settings/domain/progress_bar_style.dart';
+import 'package:looper_player/ui/widgets/player/seek/seek_art.dart';
+import 'package:looper_player/ui/widgets/player/seek/song_ground.dart';
+import 'package:looper_player/ui/widgets/player/seek/song_pulse.dart';
 
-/// Interactive seek track rendering the 6 custom [ProgressBarDesign] styles
-/// (`waveform`, `rhythmWave`, `scallop`, `morse`, `stretchPill`, `bowedString`).
+/// The curve a seek bar follows around round artwork (Arc, Disc): from
+/// [startDeg] (the song's start) to [endDeg], clockwise from +x.
+@immutable
+class SeekArc {
+  final Offset center;
+  final double rx, ry, startDeg, endDeg;
+
+  const SeekArc({
+    required this.center,
+    required this.rx,
+    required this.ry,
+    required this.startDeg,
+    required this.endDeg,
+  });
+
+  double get _sweep => (startDeg - endDeg) * math.pi / 180;
+
+  double get length => (rx + ry) / 2 * _sweep;
+
+  /// The point at [f] along the curve, [out] further from its middle.
+  Offset at(double f, double out) {
+    final double a = startDeg * math.pi / 180 - f * _sweep;
+    return center + Offset(math.cos(a) * (rx + out), math.sin(a) * (ry + out));
+  }
+
+  bool near(Offset p) {
+    final double dx = (p.dx - center.dx) / rx, dy = (p.dy - center.dy) / ry;
+    final double deg = math.atan2(dy, dx) * 180 / math.pi;
+    return (math.sqrt(dx * dx + dy * dy) - 1).abs() < 0.18 &&
+        deg > endDeg - 8 &&
+        deg < startDeg + 8;
+  }
+}
+
+/// The seek bar in every [ProgressBarDesign] but the classic one, on all Now
+/// Playing layouts, the lyrics screen and the settings preview
+/// ([ProgressBarStyle.hasCustomDesign]).
 ///
-/// Used by [ExpressiveSlider] (Classic, Lyrics, Settings preview) as well as
-/// Studio, Vista, Immersive, Linear, Card, Capsule, Disc, Fullbleed,
-/// Asymmetric, and M3 Expressive Now Playing layouts whenever
-/// `ProgressBarStyle.hasCustomDesign` is true.
-class StyledSeekTrack extends StatefulWidget {
+/// It follows the song: beats come from what's being heard ([SongPulse]),
+/// its shape from the song file, or from listening when it's streamed
+/// ([SongGround]).
+class StyledSeekTrack extends ConsumerStatefulWidget {
   final ProgressBarDesign design;
   final double fraction;
   final double? bufferFraction;
@@ -22,10 +64,18 @@ class StyledSeekTrack extends StatefulWidget {
   final double inactiveOpacity;
   final double height;
   final double scale;
-  final ValueChanged<double> onTapSeek;
-  final ValueChanged<double> onScrubStart;
-  final ValueChanged<double> onScrubUpdate;
-  final VoidCallback onScrubEnd;
+  final ValueChanged<double>? onTapSeek;
+  final ValueChanged<double>? onScrubStart;
+  final ValueChanged<double>? onScrubUpdate;
+  final VoidCallback? onScrubEnd;
+
+  /// Follow a made-up song instead of the player (the settings preview).
+  final bool demo;
+
+  /// Bends the bar along a curve. The gestures are then the parent's, which
+  /// says with [dragging] when the bar is being dragged.
+  final SeekArc? arc;
+  final bool dragging;
 
   const StyledSeekTrack({
     super.key,
@@ -37,104 +87,205 @@ class StyledSeekTrack extends StatefulWidget {
     this.inactiveOpacity = ProgressBarStyle.defaultInactiveOpacity,
     this.height = 36,
     this.scale = 1.0,
-    required this.onTapSeek,
-    required this.onScrubStart,
-    required this.onScrubUpdate,
-    required this.onScrubEnd,
-  });
+    required ValueChanged<double> this.onTapSeek,
+    required ValueChanged<double> this.onScrubStart,
+    required ValueChanged<double> this.onScrubUpdate,
+    required VoidCallback this.onScrubEnd,
+    this.demo = false,
+  }) : arc = null,
+       dragging = false;
+
+  const StyledSeekTrack.curved({
+    super.key,
+    required this.design,
+    required this.fraction,
+    required this.isPlaying,
+    required this.activeColor,
+    this.inactiveOpacity = ProgressBarStyle.defaultInactiveOpacity,
+    this.scale = 1.0,
+    required SeekArc this.arc,
+    required this.dragging,
+  }) : height = 32,
+       bufferFraction = null,
+       demo = false,
+       onTapSeek = null,
+       onScrubStart = null,
+       onScrubUpdate = null,
+       onScrubEnd = null;
 
   @override
-  State<StyledSeekTrack> createState() => _StyledSeekTrackState();
+  ConsumerState<StyledSeekTrack> createState() => _StyledSeekTrackState();
 }
 
-class _StyledSeekTrackState extends State<StyledSeekTrack>
+class _StyledSeekTrackState extends ConsumerState<StyledSeekTrack>
     with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
-  double _phase = 0.0;
-  Duration _lastElapsed = Duration.zero;
-  bool _isDragging = false;
+  // 60 fps, also on faster screens.
+  static const double _frameTime = 0.015;
 
-  // Bowed string vertical offset & spring velocity (in logical px).
-  double _bowBend = 0.0;
-  double _bowVelocity = 0.0;
+  late final Ticker _ticker = createTicker(_onTick);
+  late final SongPulse _pulse = SongPulse(demo: widget.demo);
+  late final SeekMoment _m = SeekMoment(
+    widget.demo ? (SongGround()..shape = SongShape.demo()) : SongGround(),
+  )..f = widget.fraction.clamp(0.0, 1.0);
+  final ValueNotifier<int> _repaint = ValueNotifier(0);
+  SeekArt? _art;
+  String? _path;
+  Duration? _last;
+  double _waiting = 0;
+  bool _touching = false;
 
-  bool get _needsContinuousTicker =>
-      (widget.design == ProgressBarDesign.rhythmWave ||
-          widget.design == ProgressBarDesign.scallop) &&
-      widget.isPlaying;
+  // Seconds since anything last moved the bar; it comes to rest after.
+  static const double _rest = 4;
+  double _idle = _rest;
 
-  bool get _needsBowSpring =>
-      widget.design == ProgressBarDesign.bowedString &&
-      (!_isDragging && (_bowBend.abs() > 0.05 || _bowVelocity.abs() > 0.05));
+  double _phase = 0; // of the old waves
+
+  // Bowed string: how far it's bent, and how hard the beat plucked it.
+  double _bowBend = 0;
+  double _bowVelocity = 0;
+  double _pluck = 0;
+
+  /// The designs whose look comes from the song's shape.
+  static bool _usesShape(ProgressBarDesign d) => switch (d) {
+    ProgressBarDesign.waveform ||
+    ProgressBarDesign.rhythmWave ||
+    ProgressBarDesign.marble ||
+    ProgressBarDesign.constellation ||
+    ProgressBarDesign.chapters ||
+    ProgressBarDesign.skyline ||
+    ProgressBarDesign.meadow => true,
+    _ => false,
+  };
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_onTick);
-    _syncTicker();
+    _newArt();
+  }
+
+  void _newArt() {
+    final SeekArt? art = _art = SeekArt.of(widget.design);
+    _bowBend = _bowVelocity = _pluck = 0;
+    // Appear as the bar looks by now, not growing out of nothing.
+    _m
+      ..speed = 0
+      ..hit = 0;
+    for (int i = 0; i < 6; i++) {
+      art?.step(0.4, _m);
+    }
   }
 
   @override
   void didUpdateWidget(covariant StyledSeekTrack oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.design != widget.design ||
-        oldWidget.isPlaying != widget.isPlaying) {
-      if (widget.design != ProgressBarDesign.bowedString) {
-        _bowBend = 0.0;
-        _bowVelocity = 0.0;
-      }
-      _syncTicker();
+    if (oldWidget.design != widget.design) _newArt();
+    if (oldWidget.fraction != widget.fraction ||
+        oldWidget.isPlaying != widget.isPlaying ||
+        oldWidget.dragging != widget.dragging ||
+        oldWidget.design != widget.design) {
+      _idle = 0;
     }
   }
 
+  bool get _dragging => _touching || widget.dragging;
+
+  void _wake() {
+    _idle = 0;
+    _syncTicker();
+  }
+
   void _syncTicker() {
-    final shouldRun = _needsContinuousTicker || _needsBowSpring;
-    if (shouldRun && !_ticker.isActive) {
-      _lastElapsed = Duration.zero;
+    final bool run =
+        !_m.still &&
+        (widget.isPlaying || _dragging || _idle < _rest || _m.ground.settling);
+    if (run && !_ticker.isActive) {
+      _last = null;
+      _waiting = 0;
       _ticker.start();
-    } else if (!shouldRun && _ticker.isActive) {
+    } else if (!run && _ticker.isActive) {
       _ticker.stop();
     }
   }
 
   void _onTick(Duration elapsed) {
-    final dt = _lastElapsed == Duration.zero
-        ? 1 / 60.0
-        : (elapsed - _lastElapsed).inMicroseconds / 1e6;
-    _lastElapsed = elapsed;
-    final clampedDt = dt.clamp(0.0, 0.05);
-
-    bool changed = false;
-    if (_needsContinuousTicker) {
-      _phase += clampedDt * 4.2;
-      changed = true;
-    }
-
-    if (_needsBowSpring) {
-      // Damped harmonic spring back to center.
-      final stepScale = clampedDt * 60.0;
-      final force = -0.24 * _bowBend;
-      _bowVelocity =
-          (_bowVelocity + force * stepScale) * math.pow(0.78, stepScale);
-      _bowBend += _bowVelocity * stepScale;
-      if (_bowBend.abs() < 0.05 && _bowVelocity.abs() < 0.05) {
-        _bowBend = 0.0;
-        _bowVelocity = 0.0;
-      }
-      changed = true;
-    }
-
-    if (changed && mounted) {
-      setState(() {});
-    }
-    if (!_needsContinuousTicker && !_needsBowSpring && _ticker.isActive) {
-      _ticker.stop();
+    final Duration? last = _last;
+    _last = elapsed;
+    if (last == null) return;
+    _waiting += ((elapsed - last).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    if (_waiting < _frameTime) return;
+    final double dt = math.min(_waiting, 0.05);
+    _waiting = 0;
+    _advance(dt);
+    _repaint.value++;
+    if (!widget.isPlaying && !_dragging) {
+      _idle += dt;
+      if (_idle >= _rest) _syncTicker();
     }
   }
+
+  void _advance(double dt) {
+    final SeekMoment m = _m;
+    final double goal = widget.fraction.clamp(0.0, 1.0);
+    final double off = (goal - m.f).abs();
+    // The player's reports are steps of up to a second; more is a seek.
+    final bool moved = _dragging || off > math.max(0.002, 1.5 / m.length);
+    final double before = m.f;
+    if (off < 0.0001) {
+      m.f = goal;
+    } else {
+      m.f +=
+          (goal - m.f) *
+          _ease(
+            dt,
+            _dragging
+                ? 0.03
+                : moved
+                ? 0.11
+                : 0.25,
+          );
+    }
+    m.speed += ((moved ? (m.f - before) / dt : 0) - m.speed) * _ease(dt, 0.04);
+
+    _pulse.advance(dt, playing: widget.isPlaying);
+    m
+      ..playing = widget.isPlaying
+      ..dragging = _dragging
+      ..hit = _pulse.hit
+      ..beat = _pulse.levels.beat
+      ..bass = _pulse.levels.bass
+      ..alive = m.alive + ((m.playing ? 1 : 0) - m.alive) * _ease(dt, 0.5)
+      ..time = m.time + dt * m.alive;
+    if (m.playing && !moved && !widget.demo) {
+      m.ground.hear(m.f, _pulse.levels.loud);
+      if (_pulse.newPart) m.ground.cut(m.f);
+    }
+    m.ground.advance(dt);
+    _art?.step(dt, m);
+    _phase += dt * 4.2 * m.alive;
+    if (widget.design == ProgressBarDesign.bowedString) _stepBow(dt);
+  }
+
+  void _stepBow(double dt) {
+    if (_m.hit > 0) _pluck = math.max(_pluck, _m.hit);
+    _pluck *= 1 - _ease(dt, 0.22);
+    if (_touching) return;
+    // Damped harmonic spring back to center.
+    final double steps = dt * 60;
+    _bowVelocity =
+        (_bowVelocity - 0.24 * _bowBend * steps) * math.pow(0.78, steps);
+    _bowBend += _bowVelocity * steps;
+    if (_bowBend.abs() < 0.05 && _bowVelocity.abs() < 0.05) {
+      _bowBend = _bowVelocity = 0;
+    }
+  }
+
+  static double _ease(double dt, double tau) => 1 - math.exp(-dt / tau);
 
   @override
   void dispose() {
     _ticker.dispose();
+    _pulse.dispose();
+    _repaint.dispose();
     super.dispose();
   }
 
@@ -152,66 +303,99 @@ class _StyledSeekTrackState extends State<StyledSeekTrack>
   }
 
   void _handlePanStart(DragStartDetails d, BoxConstraints box) {
-    setState(() {
-      _isDragging = true;
-      _updateBowFromPointer(d.localPosition, box.maxHeight);
-    });
-    widget.onScrubStart(_fractionAt(d.localPosition, box.maxWidth));
-    _syncTicker();
+    _touching = true;
+    _updateBowFromPointer(d.localPosition, box.maxHeight);
+    widget.onScrubStart!(_fractionAt(d.localPosition, box.maxWidth));
+    _wake();
   }
 
   void _handlePanUpdate(DragUpdateDetails d, BoxConstraints box) {
-    setState(() {
-      _updateBowFromPointer(d.localPosition, box.maxHeight);
-    });
-    widget.onScrubUpdate(_fractionAt(d.localPosition, box.maxWidth));
+    _updateBowFromPointer(d.localPosition, box.maxHeight);
+    widget.onScrubUpdate!(_fractionAt(d.localPosition, box.maxWidth));
   }
 
   void _handlePanEnd() {
-    setState(() => _isDragging = false);
-    widget.onScrubEnd();
-    _syncTicker();
+    _touching = false;
+    widget.onScrubEnd!();
+    _wake();
+  }
+
+  /// Points the bar at the song that plays, and at the player to hear.
+  void _followSong() {
+    final Duration length = ref.read(playbackProvider).duration;
+    if (length > Duration.zero) _m.length = length.inMilliseconds / 1000;
+    final String? path = ref.watch(
+      playbackProvider.select((p) => p.currentSong?.path),
+    );
+    if (path != _path) {
+      _path = path;
+      _m.ground = path == null ? SongGround() : SongGround.of(path);
+      _idle = 0;
+    }
+    if (path != null && !isRemotePath(path) && _usesShape(widget.design)) {
+      _m.ground.shape = ref.watch(songShapeProvider(path)).value;
+    }
+    final bool listen =
+        widget.isPlaying && !_m.still && TickerMode.valuesOf(context).enabled;
+    _pulse.listen(listen ? playerOf(ref) : null);
   }
 
   @override
   Widget build(BuildContext context) {
-    final reduced = Motion.reducedOf(context);
-    final f = widget.fraction.clamp(0.0, 1.0);
-    final effectivePhase = reduced ? 0.0 : _phase;
-    final effectivePlaying = widget.isPlaying && !reduced;
+    _m
+      ..still = Motion.reducedOf(context)
+      ..color = widget.activeColor
+      ..dim = (widget.inactiveOpacity * 1.13).clamp(0.1, 0.5);
+    if (!widget.demo) _followSong();
+    _syncTicker();
+    if (_m.still) {
+      _m
+        ..f = widget.fraction.clamp(0.0, 1.0)
+        ..speed = 0
+        ..hit = 0
+        ..beat = 0
+        ..bass = 0
+        ..alive = 0;
+      _m.ground.advance(1);
+      for (int i = 0; i < 6; i++) {
+        _art?.step(0.4, _m);
+      }
+    }
 
+    final SeekArc? arc = widget.arc;
+    if (arc != null) {
+      return RepaintBoundary(
+        child: CustomPaint(
+          size: Size.infinite,
+          painter: _CurvedSeekPainter(
+            _StyledSeekPainter(this),
+            arc,
+            MediaQuery.devicePixelRatioOf(context),
+            _repaint,
+          ),
+        ),
+      );
+    }
     return SizedBox(
       height: widget.height,
       child: LayoutBuilder(
         builder: (context, box) {
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (d) =>
-                widget.onTapSeek(_fractionAt(d.localPosition, box.maxWidth)),
+            onTapUp: (d) {
+              widget.onTapSeek!(_fractionAt(d.localPosition, box.maxWidth));
+              _wake();
+            },
             onPanStart: (d) => _handlePanStart(d, box),
             onPanUpdate: (d) => _handlePanUpdate(d, box),
             onPanEnd: (_) => _handlePanEnd(),
-            onPanCancel: _handlePanEnd,
+            onPanCancel: () {
+              if (_touching) _handlePanEnd();
+            },
             child: RepaintBoundary(
               child: CustomPaint(
                 size: Size(box.maxWidth, box.maxHeight),
-                painter: _StyledSeekPainter(
-                  design: widget.design,
-                  fraction: f,
-                  bufferFraction: widget.bufferFraction,
-                  isPlaying: effectivePlaying,
-                  isDragging: _isDragging,
-                  phase: effectivePhase,
-                  bowBend: _bowBend,
-                  activeColor: widget.activeColor,
-                  inactiveColor: Colors.white.withValues(
-                    alpha: widget.inactiveOpacity.clamp(0.08, 0.4),
-                  ),
-                  bufferColor: Colors.white.withValues(
-                    alpha: (widget.inactiveOpacity * 1.9).clamp(0.15, 0.45),
-                  ),
-                  scale: widget.scale,
-                ),
+                painter: _StyledSeekPainter(this, repaint: _repaint),
               ),
             ),
           );
@@ -221,32 +405,93 @@ class _StyledSeekTrackState extends State<StyledSeekTrack>
   }
 }
 
-class _StyledSeekPainter extends CustomPainter {
-  final ProgressBarDesign design;
-  final double fraction;
-  final double? bufferFraction;
-  final bool isPlaying;
-  final bool isDragging;
-  final double phase;
-  final double bowBend;
-  final Color activeColor;
-  final Color inactiveColor;
-  final Color bufferColor;
-  final double scale;
+/// Draws the straight bar once per frame into a picture and lays that along
+/// a curve, so every design works around round artwork.
+class _CurvedSeekPainter extends CustomPainter {
+  final _StyledSeekPainter bar;
+  final SeekArc arc;
+  final double pixels;
 
-  const _StyledSeekPainter({
-    required this.design,
-    required this.fraction,
-    required this.bufferFraction,
-    required this.isPlaying,
-    required this.isDragging,
-    required this.phase,
-    required this.bowBend,
-    required this.activeColor,
-    required this.inactiveColor,
-    required this.bufferColor,
-    required this.scale,
-  });
+  _CurvedSeekPainter(this.bar, this.arc, this.pixels, Listenable repaint)
+    : super(repaint: repaint);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double s = bar.scale, w = arc.length;
+    if (w <= 0) return;
+    // The room the designs paint in, above and below the middle.
+    final double above = 26 * s, below = 17 * s, side = 4 * s;
+    final Size room = Size(w + side * 2, above + below);
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    final Canvas flat = Canvas(recorder)
+      ..scale(pixels)
+      ..translate(side, above - 16 * s);
+    bar.paint(flat, Size(w, 32 * s));
+    final ui.Picture picture = recorder.endRecording();
+    final ui.Image image = picture.toImageSync(
+      (room.width * pixels).ceil(),
+      (room.height * pixels).ceil(),
+    );
+    picture.dispose();
+    const int pieces = 48;
+    final List<Offset> points = [], source = [];
+    for (int i = 0; i <= pieces; i++) {
+      final double x = room.width * i / pieces, f = (x - side) / w;
+      points
+        ..add(arc.at(f, -above))
+        ..add(arc.at(f, below));
+      source
+        ..add(Offset(x * pixels, 0))
+        ..add(Offset(x * pixels, room.height * pixels));
+    }
+    final ui.Vertices mesh = ui.Vertices(
+      ui.VertexMode.triangleStrip,
+      points,
+      textureCoordinates: source,
+    );
+    final ui.ImageShader shader = ui.ImageShader(
+      image,
+      TileMode.decal,
+      TileMode.decal,
+      Matrix4.identity().storage,
+      filterQuality: FilterQuality.medium,
+    );
+    canvas.drawVertices(mesh, BlendMode.srcOver, Paint()..shader = shader);
+    shader.dispose();
+    mesh.dispose();
+    image.dispose();
+  }
+
+  @override
+  bool? hitTest(Offset position) => arc.near(position);
+
+  @override
+  bool shouldRepaint(covariant _CurvedSeekPainter old) => true;
+}
+
+class _StyledSeekPainter extends CustomPainter {
+  final _StyledSeekTrackState _state;
+
+  _StyledSeekPainter(this._state, {super.repaint});
+
+  SeekMoment get _m => _state._m;
+  ProgressBarDesign get design => _state.widget.design;
+  double get fraction => _m.f;
+  double? get bufferFraction => _state.widget.bufferFraction;
+  bool get isDragging => _state._dragging;
+  double get phase => _m.still ? 0 : _state._phase;
+  double get bowBend => _state._bowBend;
+  Color get activeColor => _state.widget.activeColor;
+  double get scale => _state.widget.scale;
+
+  double get _opacity => _state.widget.inactiveOpacity;
+  Color get inactiveColor =>
+      Colors.white.withValues(alpha: _opacity.clamp(0.08, 0.4));
+  Color get bufferColor =>
+      Colors.white.withValues(alpha: (_opacity * 1.9).clamp(0.15, 0.45));
+
+  /// The beat running out from the head: how much of it is [away] dp off.
+  double _ripple(double away) => _m.beat * math.exp(-away / (26 * scale));
 
   static const List<int> _morseWeights = [
     1,
@@ -291,8 +536,23 @@ class _StyledSeekPainter extends CustomPainter {
     return (section * beat).clamp(0.22, 1.15);
   }
 
+  double _envelopeAt(double u) {
+    final double pattern = _songRhythmEnvelope(u);
+    return pattern +
+        (0.25 + 0.85 * _m.ground.soft(u) - pattern) * _m.ground.known(u);
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    final SeekArt? art = _state._art;
+    if (art != null) {
+      canvas.save();
+      canvas.translate(0, size.height / 2);
+      canvas.scale(scale);
+      art.paint(canvas, size.width / scale, _m);
+      canvas.restore();
+      return;
+    }
     switch (design) {
       case ProgressBarDesign.waveform:
         _paintWaveform(canvas, size);
@@ -306,7 +566,7 @@ class _StyledSeekPainter extends CustomPainter {
         _paintStretchPill(canvas, size);
       case ProgressBarDesign.bowedString:
         _paintBowedString(canvas, size);
-      case ProgressBarDesign.classic:
+      default:
         break;
     }
   }
@@ -327,11 +587,19 @@ class _StyledSeekPainter extends CustomPainter {
 
     final paint = Paint()..style = PaintingStyle.fill;
     for (int i = 0; i < barCount; i++) {
-      final double normH = _waveformHeight(i, barCount);
+      // The song's own loudness, once it's known.
+      final double u = (i + 0.5) / barCount;
+      final double pattern = _waveformHeight(i, barCount);
+      final double normH =
+          pattern +
+          (0.15 + 0.85 * _m.ground.at(u) - pattern) * _m.ground.known(u);
       final bool isHead = i == activeIdx;
       final double h = math.max(
         4.0 * scale,
-        normH * maxH * (isHead ? 1.12 : 1.0),
+        normH *
+            maxH *
+            (isHead ? 1.12 : 1.0) *
+            (1 + 0.4 * _ripple((i - activeIdx).abs() * (barW + gap))),
       );
       final double x = i * (barW + gap);
       final rect = RRect.fromRectAndRadius(
@@ -361,7 +629,7 @@ class _StyledSeekPainter extends CustomPainter {
     final double pad = 6.0 * scale;
     final double usable = math.max(1.0, size.width - pad * 2);
     final double headX = pad + usable * fraction;
-    final double motionGain = isPlaying ? 1.0 : 0.25;
+    final double motionGain = (0.25 + 0.75 * _m.alive) * (1 + 0.45 * _m.beat);
 
     // Inactive straight track
     canvas.drawLine(
@@ -384,8 +652,7 @@ class _StyledSeekPainter extends CustomPainter {
       final double endFade = math.sin(
         ((headX - x) / (14.0 * scale)).clamp(0.0, 1.0) * (math.pi / 2),
       );
-      final double env =
-          _songRhythmEnvelope(tNorm) * startFade * endFade * motionGain;
+      final double env = _envelopeAt(tNorm) * startFade * endFade * motionGain;
       final double y =
           midY + math.sin(tNorm * 38.0 + phase) * (8.0 * scale * env);
       if (x == pad) {
@@ -409,7 +676,7 @@ class _StyledSeekPainter extends CustomPainter {
     // Playhead dot
     canvas.drawCircle(
       Offset(headX, midY),
-      (isDragging ? 6.5 : 5.0) * scale,
+      ((isDragging ? 6.5 : 5.0) + 1.6 * _m.beat) * scale,
       Paint()..color = Colors.white,
     );
   }
@@ -419,7 +686,7 @@ class _StyledSeekPainter extends CustomPainter {
     final double pad = 6.0 * scale;
     final double usable = math.max(1.0, size.width - pad * 2);
     final double headX = pad + usable * fraction;
-    final double amp = isPlaying ? 5.0 * scale : 1.5 * scale;
+    final double amp = (1.5 + 3.5 * _m.alive) * (1 + 0.5 * _m.beat) * scale;
 
     canvas.drawLine(
       Offset(headX, midY),
@@ -453,10 +720,10 @@ class _StyledSeekPainter extends CustomPainter {
     }
 
     // Rotating M3 diamond thumb
-    final double sz = (isDragging ? 11.0 : 9.0) * scale;
+    final double sz = ((isDragging ? 11.0 : 9.0) + 2.5 * _m.beat) * scale;
     canvas.save();
     canvas.translate(headX, midY);
-    canvas.rotate(math.pi / 4 + (isDragging ? 0.35 : 0.0));
+    canvas.rotate(math.pi / 4 + (isDragging ? 0.35 : 0.0) + 0.5 * _m.beat);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromCenter(center: Offset.zero, width: sz, height: sz),
@@ -486,7 +753,10 @@ class _StyledSeekPainter extends CustomPainter {
     for (int i = 0; i < _morseWeights.length; i++) {
       final double w = _morseWeights[i] * unitW;
       final bool isHead = i == activeIdx;
-      final double h = (isHead ? 11.0 : 5.0) * scale;
+      final double h =
+          ((isHead ? 11.0 : 5.0) +
+              6 * _ripple((x + w / 2 - fraction * size.width).abs())) *
+          scale;
       paint.color = isHead
           ? Colors.white
           : (i < activeIdx ? activeColor : inactiveColor);
@@ -508,8 +778,13 @@ class _StyledSeekPainter extends CustomPainter {
 
   void _paintStretchPill(Canvas canvas, Size size) {
     final double midY = size.height / 2;
-    final double pillW = (isDragging ? 26.0 : 18.0) * scale;
-    final double pillH = (isDragging ? 11.0 : 9.0) * scale;
+    // Pulled long by speed, squeezed taller by the beat.
+    final double pull = math.min(16, _m.speed.abs() * 12);
+    final double pillW =
+        ((isDragging ? 26.0 : 18.0) + pull + 7 * _m.beat) * scale;
+    final double pillH =
+        ((isDragging ? 11.0 : 9.0) - pull * 0.15 + 2.5 * _m.beat) * scale;
+    final double swell = (1 + 0.5 * _m.beat) * scale;
     final double sideGap = 5.0 * scale;
     final double halfSpan = pillW / 2 + sideGap;
     final double centerX = (fraction * size.width).clamp(
@@ -521,8 +796,8 @@ class _StyledSeekPainter extends CustomPainter {
     if (leftEnd > 2.0) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTRB(0, midY - 3.0 * scale, leftEnd, midY + 3.0 * scale),
-          Radius.circular(3.0 * scale),
+          Rect.fromLTRB(0, midY - 3.0 * swell, leftEnd, midY + 3.0 * swell),
+          Radius.circular(3.0 * swell),
         ),
         Paint()..color = activeColor,
       );
@@ -564,33 +839,35 @@ class _StyledSeekPainter extends CustomPainter {
     final double headX = pad + usable * fraction;
     final double thumbY = midY + bowBend;
 
-    final inactivePath = Path()
-      ..moveTo(headX, thumbY)
-      ..quadraticBezierTo(
-        (headX + size.width - pad) / 2,
-        midY + bowBend * 0.35,
-        size.width - pad,
-        midY,
-      );
+    // A beat plucks the string: it rings on both sides of the head.
+    final double ring = _state._pluck * math.sin(_m.time * 48) * 4.5 * scale;
+    Path string(double from, double to, double fromY, double toY, int humps) {
+      final path = Path()..moveTo(from, fromY);
+      for (int i = 1; i <= 40; i++) {
+        final double t = i / 40, u = 1 - t;
+        path.lineTo(
+          from + (to - from) * t,
+          u * u * fromY +
+              2 * u * t * (midY + bowBend * 0.35) +
+              t * t * toY +
+              ring *
+                  math.sin(t * math.pi * humps) *
+                  math.min(1, (to - from) / (60 * scale)),
+        );
+      }
+      return path;
+    }
+
     canvas.drawPath(
-      inactivePath,
+      string(headX, size.width - pad, thumbY, midY, 2),
       Paint()
         ..color = inactiveColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.8 * scale
         ..strokeCap = StrokeCap.round,
     );
-
-    final activePath = Path()
-      ..moveTo(pad, midY)
-      ..quadraticBezierTo(
-        (pad + headX) / 2,
-        midY + bowBend * 0.35,
-        headX,
-        thumbY,
-      );
     canvas.drawPath(
-      activePath,
+      string(pad, headX, midY, thumbY, 3),
       Paint()
         ..color = activeColor
         ..style = PaintingStyle.stroke
@@ -600,22 +877,11 @@ class _StyledSeekPainter extends CustomPainter {
 
     canvas.drawCircle(
       Offset(headX, thumbY),
-      (isDragging ? 7.5 : 6.0) * scale,
+      ((isDragging ? 7.5 : 6.0) + 1.5 * _m.beat) * scale,
       Paint()..color = Colors.white,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _StyledSeekPainter old) =>
-      old.design != design ||
-      old.fraction != fraction ||
-      old.bufferFraction != bufferFraction ||
-      old.isPlaying != isPlaying ||
-      old.isDragging != isDragging ||
-      old.phase != phase ||
-      old.bowBend != bowBend ||
-      old.activeColor != activeColor ||
-      old.inactiveColor != inactiveColor ||
-      old.bufferColor != bufferColor ||
-      old.scale != scale;
+  bool shouldRepaint(covariant _StyledSeekPainter old) => true;
 }

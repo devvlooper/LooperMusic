@@ -16,6 +16,16 @@ enum ProgressBarDesign {
   morse,
   stretchPill,
   bowedString,
+  // Drawn from the song and its beat (seek_art.dart). New ones go at the
+  // end: the index is what's saved.
+  marble,
+  constellation,
+  tide,
+  chapters,
+  skyline,
+  zip,
+  slinky,
+  meadow,
 }
 
 /// Every user-tunable look of the Android player's seek bar (the expanded

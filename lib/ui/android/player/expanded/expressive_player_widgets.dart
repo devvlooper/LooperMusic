@@ -12,6 +12,7 @@ import 'package:looper_player/features/settings/presentation/providers/settings_
 
 import 'package:looper_player/core/theme/app_tokens.dart';
 import 'package:looper_player/features/settings/domain/progress_bar_style.dart';
+import 'package:looper_player/ui/widgets/player/seek/song_pulse.dart';
 import 'package:looper_player/ui/widgets/player/styled_seek_track.dart';
 
 /// Overridden by the style picker's preview cards so [PlayerControlIcon]
@@ -618,19 +619,22 @@ class _M3WavySeekRowState extends ConsumerState<M3WavySeekRow>
                     ),
                     duration: AppDurations.medium1,
                     curve: AppCurves.standard,
-                    builder: (_, amp, _) => AnimatedBuilder(
+                    builder: (_, amp, _) => BeatBuilder(
+                      enabled: pbStyle.wave,
+                      builder: (_, beat) => AnimatedBuilder(
                       animation: _wave,
                       builder: (_, _) => CustomPaint(
                         size: Size(box.maxWidth, 28 * s),
                         painter: _M3WavyPainter(
                           fraction: f,
                           phase: _wave.value * math.pi * 2,
-                          amplitude: amp,
+                          amplitude: amp * (1 + 0.5 * beat),
                           activeColor: widget.activeColor,
                           scale: s,
                           showEndDot: widget.showEndDot,
                         ),
                       ),
+                    ),
                     ),
                   ),
                 ),
@@ -792,7 +796,22 @@ class _M3GappedSeekRowState extends ConsumerState<M3GappedSeekRow>
       showRemaining: showRemaining,
     );
 
-    final track = SizedBox(
+    final pbStyle = ref.watch(
+      settingsProvider.select(ProgressBarStyle.fromSettings),
+    );
+    final Widget track = pbStyle.hasCustomDesign ? StyledSeekTrack(
+      design: pbStyle.design,
+      fraction: f,
+      isPlaying: ref.watch(playbackProvider.select((p) => p.isPlaying)),
+      activeColor: widget.activeColor,
+      inactiveOpacity: pbStyle.inactiveOpacity,
+      height: widget.thumbHeight * s,
+      scale: s,
+      onTapSeek: tapSeek,
+      onScrubStart: scrubStart,
+      onScrubUpdate: scrubUpdate,
+      onScrubEnd: scrubEnd,
+    ) : SizedBox(
       height: widget.thumbHeight * s,
       child: LayoutBuilder(
         builder: (context, box) {
@@ -813,7 +832,11 @@ class _M3GappedSeekRowState extends ConsumerState<M3GappedSeekRow>
             onHorizontalDragUpdate: (d) => scrubUpdate(at(d.localPosition)),
             onHorizontalDragEnd: (_) => scrubEnd(),
             onHorizontalDragCancel: scrubEnd,
-            child: Stack(
+            child: BeatBuilder(
+              enabled: pbStyle.wave,
+              builder: (context, beat) => Transform.scale(
+                scaleY: 1 + 0.25 * beat,
+                child: Stack(
               alignment: Alignment.centerLeft,
               children: [
                 if (activeW > 0)
@@ -876,6 +899,8 @@ class _M3GappedSeekRowState extends ConsumerState<M3GappedSeekRow>
                     ),
                   ),
               ],
+            ),
+              ),
             ),
           );
         },
