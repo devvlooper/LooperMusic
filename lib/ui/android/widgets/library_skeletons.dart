@@ -589,8 +589,12 @@ class _LoadStateSwitcherState extends State<LoadStateSwitcher> {
         ? const SizedBox.shrink()
         : widget.child;
 
+    // In a hidden tab the tickers are off, so a fade would stay stuck at 0 and
+    // a swipe to that tab would show (and freeze) an empty page. Switch at once.
+    final bool tickersOn = TickerMode.valuesOf(context).enabled;
+
     return AnimatedSwitcher(
-      duration: AppDurations.medium2,
+      duration: tickersOn ? AppDurations.medium2 : Duration.zero,
       switchInCurve: AppCurves.standard,
       switchOutCurve: AppCurves.exit,
       transitionBuilder: frozenFadeTransition,
