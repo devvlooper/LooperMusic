@@ -5,10 +5,11 @@ import 'package:looper_player/features/playlists/data/m3u_parser.dart';
 import 'package:xml/xml.dart';
 
 /// Reads the common playlist files into [M3uEntry]s, which [M3uSongMatcher]
-/// then matches against the library: M3U / M3U8, PLS, XSPF, WPL, ZPL, SMIL,
-/// MPC-HC (MPCPL) and AIMP (AIMPPL / AIMPPL4).
+/// then matches against the library: CSV, M3U / M3U8, PLS, XSPF, WPL, ZPL,
+/// SMIL, MPC-HC (MPCPL) and AIMP (AIMPPL / AIMPPL4).
 abstract final class PlaylistFormats {
   static const extensions = {
+    'csv',
     'm3u',
     'm3u8',
     'pls',
@@ -30,17 +31,25 @@ abstract final class PlaylistFormats {
   static bool isSupported(String fileName) =>
       extensions.contains(_ext(fileName));
 
-  /// The local-file entries of the playlist [bytes] named [fileName], in
-  /// order. Network streams are skipped, as in [M3uParser].
-  static List<M3uEntry> parse(String fileName, Uint8List bytes) {
+  /// Entries of the playlist [bytes] named [fileName], in order. Network
+  /// streams are omitted unless [includeStreams] is true.
+  static List<M3uEntry> parse(
+    String fileName,
+    Uint8List bytes, {
+    bool includeStreams = false,
+  }) {
     final content = decode(bytes);
     return switch (_ext(fileName)) {
-      'pls' => _pls(content),
-      'xspf' => _xspf(content),
-      'wpl' || 'zpl' || 'smil' || 'smi' => _smil(content),
-      'mpcpl' => _mpcpl(content),
-      'aimppl' || 'aimppl4' => _aimp(content),
-      _ => M3uParser.parse(content),
+      'csv' => PlaylistCsvParser.parse(content),
+      'pls' => _pls(content, includeStreams: includeStreams),
+      'xspf' => _xspf(content, includeStreams: includeStreams),
+      'wpl' ||
+      'zpl' ||
+      'smil' ||
+      'smi' => _smil(content, includeStreams: includeStreams),
+      'mpcpl' => _mpcpl(content, includeStreams: includeStreams),
+      'aimppl' || 'aimppl4' => _aimp(content, includeStreams: includeStreams),
+      _ => M3uParser.parse(content, includeStreams: includeStreams),
     };
   }
 
@@ -68,11 +77,19 @@ abstract final class PlaylistFormats {
     }
   }
 
-  /// A raw location as an entry, through M3U's path rules (file:// URLs,
-  /// backslashes, network streams dropped).
-  static M3uEntry? _entry(String? location, {String? title, String? artist}) {
+  /// A raw location as an entry, through M3U's path rules (file:// URLs and
+  /// backslashes); network streams are included only when requested.
+  static M3uEntry? _entry(
+    String? location, {
+    String? title,
+    String? artist,
+    bool includeStreams = false,
+  }) {
     if (location == null || location.trim().isEmpty) return null;
-    final parsed = M3uParser.parse(location.trim());
+    final parsed = M3uParser.parse(
+      location.trim(),
+      includeStreams: includeStreams,
+    );
     if (parsed.isEmpty) return null;
     return M3uEntry(path: parsed.first.path, title: title, artist: artist);
   }
@@ -83,7 +100,7 @@ abstract final class PlaylistFormats {
       .where((l) => l.isNotEmpty);
 
   /// `File1=...`, `Title1=...`, in the order of their numbers.
-  static List<M3uEntry> _pls(String content) {
+  static List<M3uEntry> _pls(String content, {required bool includeStreams}) {
     final files = <int, String>{};
     final titles = <int, String>{};
     final re = RegExp(r'^(file|title)(\d+)\s*=\s*(.*)$', caseSensitive: false);
@@ -94,7 +111,10 @@ abstract final class PlaylistFormats {
       (m.group(1)!.toLowerCase() == 'file' ? files : titles)[n] = m.group(3)!;
     }
     final keys = files.keys.toList()..sort();
-    return [for (final n in keys) ?_entry(files[n], title: titles[n])];
+    return [
+      for (final n in keys)
+        ?_entry(files[n], title: titles[n], includeStreams: includeStreams),
+    ];
   }
 
   static XmlDocument? _xml(String content) {
@@ -113,7 +133,7 @@ abstract final class PlaylistFormats {
   }
 
   /// `<track><location/><title/><creator/></track>`.
-  static List<M3uEntry> _xspf(String content) {
+  static List<M3uEntry> _xspf(String content, {required bool includeStreams}) {
     final doc = _xml(content);
     if (doc == null) return const [];
     return [
@@ -124,24 +144,29 @@ abstract final class PlaylistFormats {
           _child(track, 'location'),
           title: _child(track, 'title'),
           artist: _child(track, 'creator'),
+          includeStreams: includeStreams,
         ),
     ];
   }
 
   /// WPL, ZPL and SMIL: `<media src="..."/>` (or `<audio>` in SMIL).
-  static List<M3uEntry> _smil(String content) {
+  static List<M3uEntry> _smil(String content, {required bool includeStreams}) {
     final doc = _xml(content);
     if (doc == null) return const [];
     return [
       for (final e in doc.descendantElements.where(
         (e) => const {'media', 'audio', 'ref'}.contains(e.name.local),
       ))
-        ?_entry(e.getAttribute('src'), title: e.getAttribute('title')),
+        ?_entry(
+          e.getAttribute('src'),
+          title: e.getAttribute('title'),
+          includeStreams: includeStreams,
+        ),
     ];
   }
 
   /// MPC-HC: `1,type,0` / `1,filename,C:\a.mp3`, ordered by the number.
-  static List<M3uEntry> _mpcpl(String content) {
+  static List<M3uEntry> _mpcpl(String content, {required bool includeStreams}) {
     final files = <int, String>{};
     final re = RegExp(r'^(\d+),filename,(.*)$', caseSensitive: false);
     for (final line in _lines(content)) {
@@ -149,12 +174,14 @@ abstract final class PlaylistFormats {
       if (m != null) files[int.parse(m.group(1)!)] = m.group(2)!;
     }
     final keys = files.keys.toList()..sort();
-    return [for (final n in keys) ?_entry(files[n])];
+    return [
+      for (final n in keys) ?_entry(files[n], includeStreams: includeStreams),
+    ];
   }
 
   /// AIMP: after `#-----CONTENT-----#`, one `path|title|artist|...` per
   /// track; `-Group` lines head groups.
-  static List<M3uEntry> _aimp(String content) {
+  static List<M3uEntry> _aimp(String content, {required bool includeStreams}) {
     final entries = <M3uEntry>[];
     var inContent = false;
     for (final line in _lines(content)) {
@@ -168,6 +195,7 @@ abstract final class PlaylistFormats {
         fields[0],
         title: fields.length > 1 && fields[1].isNotEmpty ? fields[1] : null,
         artist: fields.length > 2 && fields[2].isNotEmpty ? fields[2] : null,
+        includeStreams: includeStreams,
       );
       if (entry != null) entries.add(entry);
     }

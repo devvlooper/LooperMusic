@@ -21,6 +21,9 @@ one-player.spec/
 .local/
 dist/
 test/
+!test/
+test/*
+!test/playlist_import_test.dart
 
 # IntelliJ related
 *.iml
@@ -47,7 +50,6 @@ build/
 one-player.spec/
 .local/
 dist/
-
 
 # Generated from lib/l10n/*.arb by `flutter pub get` (pubspec `generate: true`).
 lib/l10n/app_localizations*.dart
@@ -98,3 +100,6 @@ AGENT_HANDOFF.md
 .gemini/
 .superpowers/
 third_party/metadata_god/target/
+
+# FVM Version Cache
+.fvm/

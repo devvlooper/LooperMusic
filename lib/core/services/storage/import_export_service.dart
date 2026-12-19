@@ -1,14 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:isar_community/isar.dart';
+
 import 'db_service.dart';
 import '../../utils/logger_helper.dart';
 import 'local_json_store.dart';
+
 import 'package:looper_player/features/library/presentation/providers/library/library_notifier.dart';
 import 'package:looper_player/features/playback/presentation/providers/equalizer/equalizer_notifier.dart';
 import 'package:looper_player/core/utils/l10n.dart';
@@ -16,10 +19,17 @@ import 'package:looper_player/core/services/haptics/app_haptics.dart';
 import 'package:looper_player/core/services/haptics/haptic_snack_bar.dart';
 import 'package:looper_player/features/playlists/data/m3u_parser.dart';
 import 'package:looper_player/features/playlists/data/playlist_formats.dart';
+import 'package:looper_player/features/playlists/data/playlist_online_matcher.dart';
+import 'package:looper_player/features/online/data/online_api.dart';
+import 'package:looper_player/features/online/data/online_playback.dart';
+import 'package:looper_player/features/online/data/online_settings.dart';
+import 'package:looper_player/features/online/data/parsers.dart';
 import 'package:looper_player/features/microg/data/account_auth.dart';
 import 'package:looper_player/features/microg/domain/auth_session.dart';
 import 'package:looper_player/features/microg/presentation/providers/auth_provider.dart';
+
 import 'backup_crypto.dart';
+
 import 'package:looper_player/features/settings/presentation/providers/settings_notifier.dart';
 
 import 'package:looper_player/core/theme/app_tokens.dart';
@@ -301,32 +311,102 @@ class ImportExportService {
       }
       if (files.isEmpty) throw 'No playlist file selected';
 
+      final onlineEnabled = OnlineSettingsNotifier.current.enabled;
       final songs = await DbService.isar.songs.where().findAll();
-      final matcher = M3uSongMatcher(songs);
+      final albums = await DbService.isar.albums.where().findAll();
+      final matcher = M3uSongMatcher(
+        songs.where((song) => !song.isRemote),
+        albumArtists: {
+          for (final album in albums)
+            if (album.artist?.trim().isNotEmpty == true)
+              album.name: album.artist!,
+        },
+      );
       final taken = (await DbService.isar.playlists.where().findAll())
           .map((p) => p.name)
           .toSet();
 
       final toPut = <Playlist>[];
-      int found = 0;
+      int localMatched = 0;
+      int localUnique = 0;
+      int onlineMatched = 0;
+      int onlineSearchFailures = 0;
+      int onlineNotFound = 0;
+      int localPathMatched = 0;
+      int localMetadataMatched = 0;
+      int localTitleIndexMisses = 0;
+      int localCandidatesRejected = 0;
       int total = 0;
+      final localIndexMissSamples = <String>[];
+      final localRejectedSamples = <String>[];
+      bool? resolveOnline;
+      var onlineResolutionAttempted = false;
       for (final m3u in files) {
         final file = File(m3u.path!);
         final entries = PlaylistFormats.parse(
           m3u.name,
           await file.readAsBytes(),
+          includeStreams: onlineEnabled,
         );
         final paths = <String>[];
+        final unmatched = <M3uEntry>[];
         for (final entry in entries) {
-          final song = matcher.match(entry, playlistDir: file.parent.path);
-          if (song != null && !paths.contains(song.path)) paths.add(song.path);
+          final localResult = matcher.matchWithDiagnostics(
+            entry,
+            playlistDir: file.parent.path,
+          );
+          final song = localResult.song;
+          if (song != null) {
+            localMatched++;
+            if (localResult.kind == M3uSongMatchKind.metadata) {
+              localMetadataMatched++;
+            } else {
+              localPathMatched++;
+            }
+            if (!paths.contains(song.path)) {
+              paths.add(song.path);
+              localUnique++;
+            }
+          } else {
+            unmatched.add(entry);
+            final sample = '${m3u.name}: ${_playlistEntrySample(entry)}';
+            if (!localResult.hadIndexedCandidates) {
+              localTitleIndexMisses++;
+              if (localIndexMissSamples.length < 4) {
+                localIndexMissSamples.add(sample);
+              }
+            } else {
+              localCandidatesRejected++;
+              if (localRejectedSamples.length < 4) {
+                localRejectedSamples.add(
+                  '$sample (${localResult.rejection ?? 'rejected'})',
+                );
+              }
+            }
+          }
+        }
+        final onlineSongs = <Song>[];
+        if (onlineEnabled &&
+            unmatched.any(_hasSearchMetadata) &&
+            (resolveOnline ??= await _confirmOnlineResolution(context))) {
+          onlineResolutionAttempted = true;
+          final resolution = await _resolveImportedEntries(context, unmatched);
+          onlineSearchFailures += resolution.failures;
+          onlineNotFound += unmatched.length - resolution.matches.length;
+          for (final result in resolution.matches.entries) {
+            onlineSongs.add(result.value.toSong());
+          }
+          onlineMatched += onlineSongs.length;
+          for (final song in onlineSongs) {
+            if (!paths.contains(song.path)) paths.add(song.path);
+          }
         }
         total += entries.length;
-        found += paths.length;
         LoggerHelper.write(
           'ImportExportService: ${m3u.name}: matched ${paths.length} of '
           '${entries.length} entries.',
         );
+        await OnlinePlayback.persist(onlineSongs);
         if (paths.isEmpty) continue;
 
         final dot = m3u.name.lastIndexOf('.');
@@ -346,11 +426,31 @@ class ImportExportService {
         );
       }
 
+      if (onlineResolutionAttempted) {
+        onlineNotFound = (total - localMatched - onlineMatched).clamp(0, total);
+      }
+      LoggerHelper.record(
+        'Playlist import local matching: entries=$total, '
+        'path/file matches=$localPathMatched, metadata matches=$localMetadataMatched, '
+        'no title in local index=$localTitleIndexMisses, '
+        'indexed title candidates rejected=$localCandidatesRejected; '
+        'not-indexed samples=${localIndexMissSamples.join(' | ')}; '
+        'rejected samples=${localRejectedSamples.join(' | ')}',
+      );
+      LoggerHelper.record(
+        'Playlist import online resolution: '
+        '${onlineResolutionAttempted ? 'matched=$onlineMatched, not found=$onlineNotFound, search errors=$onlineSearchFailures' : 'not attempted'}',
+      );
+
       if (toPut.isEmpty) {
+        final localOnlyMessage = onlineResolutionAttempted
+            ? 'No tracks matched locally or online ($total entries checked).'
+                  '${onlineSearchFailures > 0 ? ' $onlineSearchFailures online searches failed.' : ''}'
+            : currentL10n().m3uImportNoSongs;
         messenger.showHapticSnackBar(
           AppHaptics.error,
           SnackBar(
-            content: Text(currentL10n().m3uImportNoSongs),
+            content: Text(localOnlyMessage),
             backgroundColor: Colors.red.shade800,
             behavior: SnackBarBehavior.floating,
           ),
@@ -365,13 +465,22 @@ class ImportExportService {
         AppHaptics.success,
         SnackBar(
           content: Text(
-            toPut.length == 1
+            onlineResolutionAttempted
+                ? 'Imported ${toPut.length} playlist${toPut.length == 1 ? '' : 's'}: '
+                      '$localMatched matched locally, $onlineMatched matched online, '
+                      '${(total - localMatched - onlineMatched).clamp(0, total)} not found.'
+                      '${onlineSearchFailures > 0 ? ' $onlineSearchFailures online searches failed.' : ''}'
+                : toPut.length == 1
                 ? currentL10n().m3uImportedSummary(
                     toPut.first.name,
-                    found,
+                    localUnique,
                     total,
                   )
-                : currentL10n().m3uImportedMany(toPut.length, found, total),
+                : currentL10n().m3uImportedMany(
+                    toPut.length,
+                    localUnique,
+                    total,
+                  ),
           ),
           backgroundColor: Colors.green.shade800,
           behavior: SnackBarBehavior.floating,
@@ -392,6 +501,125 @@ class ImportExportService {
         ),
       );
     }
+  }
+
+  static bool _hasSearchMetadata(M3uEntry entry) =>
+      (entry.title?.trim().isNotEmpty ?? false);
+
+  static String _playlistEntrySample(M3uEntry entry) {
+    final title = entry.title?.trim().isNotEmpty == true
+        ? entry.title!.trim()
+        : entry.path;
+    return '"$title"'
+        '${entry.artist?.trim().isNotEmpty == true ? ' — artist: ${entry.artist!.trim()}' : ''}'
+        '${entry.albumArtist?.trim().isNotEmpty == true ? ' — album artist: ${entry.albumArtist!.trim()}' : ''}';
+  }
+
+  static Future<bool> _confirmOnlineResolution(BuildContext context) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: AppColors.grey16,
+          title: const Text('Search for unmatched tracks online?'),
+          content: const Text(
+            'Looper will search YouTube Music and add confident matches to this playlist. You can cancel during the search.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(currentL10n().cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Search online'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  /// Shows cancellable progress while imported metadata is searched online.
+  /// An in-flight request is allowed to finish, then already resolved tracks
+  /// are kept and the remaining entries are left unmatched.
+  static Future<({Map<int, OnlineSong> matches, int failures})>
+  _resolveImportedEntries(BuildContext context, List<M3uEntry> entries) async {
+    if (!context.mounted) {
+      return (matches: const <int, OnlineSong>{}, failures: 0);
+    }
+    final resolver = const PlaylistOnlineResolver();
+    return await showDialog<({Map<int, OnlineSong> matches, int failures})>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) {
+            var completed = 0;
+            var cancelled = false;
+            var started = false;
+            return StatefulBuilder(
+              builder: (dialogContext, setState) {
+                if (!started) {
+                  started = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) async {
+                    final results = await resolver.resolve(
+                      entries,
+                      search: (query) async {
+                        final (songs, _) = await OnlineApi.searchSongs(
+                          query,
+                          automatic: true,
+                        );
+                        return songs;
+                      },
+                      isCancelled: () => cancelled,
+                      onProgress: (done, _) {
+                        if (dialogContext.mounted) {
+                          setState(() => completed = done);
+                        }
+                      },
+                      onSearchError: (error) => LoggerHelper.write(
+                        'ImportExportService: Online playlist search failed',
+                        error,
+                      ),
+                    );
+                    if (dialogContext.mounted) {
+                      Navigator.of(dialogContext).pop(results);
+                    }
+                  });
+                }
+                return PopScope(
+                  canPop: false,
+                  child: AlertDialog(
+                    backgroundColor: AppColors.grey16,
+                    title: const Text('Finding online tracks'),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        LinearProgressIndicator(
+                          value: entries.isEmpty
+                              ? 1
+                              : completed / entries.length,
+                        ),
+                        const SizedBox(height: AppSpacing.s12),
+                        Text(
+                          'Checking $completed of ${entries.length} unmatched tracks',
+                        ),
+                      ],
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: cancelled
+                            ? null
+                            : () => setState(() => cancelled = true),
+                        child: Text(
+                          cancelled ? 'Stopping…' : currentL10n().cancel,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        ) ??
+        (matches: const <int, OnlineSong>{}, failures: 0);
   }
 
   /// Asks for the backup password, until it is right or the user cancels.
