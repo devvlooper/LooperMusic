@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/motion/looper_scroll_physics.dart';
 import 'package:looper_player/core/services/haptics/app_haptics.dart';
 import 'package:looper_player/core/theme/app_fonts.dart';
+import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/features/library/presentation/widgets/songs/song_tile.dart';
 import 'package:looper_player/features/online/data/online_api.dart';
 import 'package:looper_player/features/online/data/parsers.dart';
@@ -17,11 +18,49 @@ import 'package:looper_player/ui/widgets/collection_detail/collection_pinned_bar
 import 'package:looper_player/ui/widgets/common/filter_pill.dart';
 import 'package:looper_player/ui/widgets/common/home_design_kit.dart';
 import 'package:looper_player/ui/widgets/common/optimized_image.dart';
+import 'package:looper_player/ui/widgets/common/queue_add_icon.dart';
+import 'package:looper_player/ui/widgets/sheets/add_to_playlist_sheet.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
+import 'package:looper_player/ui/widgets/sheets/sort_menu_sheet.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:looper_player/core/theme/app_tokens.dart';
 
 enum _CollectionFilter { all, albums, playlists, radios }
+
+enum OnlineSongSort { none, titleAsc, titleDesc, artist, album, duration }
+
+/// [songs] in [sort] order. Ties keep the list's own order, and songs without
+/// the value sorted by come last.
+List<OnlineSong> sortOnlineSongs(List<OnlineSong> songs, OnlineSongSort sort) {
+  if (sort == OnlineSongSort.none) return songs;
+  int byText(String? a, String? b) {
+    final x = a?.trim().toLowerCase() ?? '';
+    final y = b?.trim().toLowerCase() ?? '';
+    if (x.isEmpty || y.isEmpty) {
+      return (x.isEmpty ? 1 : 0) - (y.isEmpty ? 1 : 0);
+    }
+    return x.compareTo(y);
+  }
+
+  // List.sort is not stable, so the position settles ties.
+  final indexed = songs.indexed.toList()
+    ..sort((a, b) {
+      final (x, y) = (a.$2, b.$2);
+      final order = switch (sort) {
+        OnlineSongSort.none => 0,
+        OnlineSongSort.titleAsc => byText(x.title, y.title),
+        OnlineSongSort.titleDesc => byText(y.title, x.title),
+        OnlineSongSort.artist => byText(x.artist, y.artist),
+        OnlineSongSort.album => byText(x.album, y.album),
+        OnlineSongSort.duration => (x.durationMs ?? 1 << 40).compareTo(
+          y.durationMs ?? 1 << 40,
+        ),
+      };
+      return order != 0 ? order : a.$1.compareTo(b.$1);
+    });
+  return [for (final (_, song) in indexed) song];
+}
 
 /// Full screen paginated view for online shelves, online artists, and
 /// online playlists/albums. Supports infinite scrolling with continuation tokens.
@@ -62,6 +101,10 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
   bool _isLoadingMore = false;
   bool _hasAttemptedFirstFetch = false;
   _CollectionFilter _collectionFilter = _CollectionFilter.all;
+
+  /// Only what is shown and played: [_songs] keeps its order, as the radio
+  /// seeds are counted by position in it.
+  OnlineSongSort _sort = OnlineSongSort.none;
 
   /// Mixes and Discover have no YouTube "more" page (none, or an RD radio
   /// id `browse` can't page), so they grow by radio of the listed songs.
@@ -241,9 +284,69 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
     };
   }
 
+  void _toast(String text) => ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+    );
+
+  void _addToQueue(List<Song> songs, AppLocalizations l10n) {
+    final added = ref.read(playbackProvider.notifier).addAllToQueue(songs);
+    _toast(added > 1 ? l10n.addedToQueueCount(added) : l10n.addedToQueue);
+  }
+
+  Future<void> _addToPlaylist(List<Song> songs, AppLocalizations l10n) async {
+    final name = await showAddToPlaylistSheet(
+      context,
+      songs,
+      suggestedName: widget.title,
+    );
+    if (name != null && mounted) _toast(l10n.addedTo(name));
+  }
+
+  void _showSortSheet(AppLocalizations l10n) {
+    SortMenuItem item(String label, IconData icon, OnlineSongSort sort) =>
+        SortMenuItem(
+          label: label,
+          icon: icon,
+          selected: _sort == sort,
+          onTap: () {
+            if (mounted) setState(() => _sort = sort);
+          },
+        );
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      routeSettings: const RouteSettings(name: SheetBackdrop.holdStill),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SortMenuSheet(
+        title: l10n.sortBy,
+        items: [
+          item(l10n.sortDefault, LucideIcons.listOrdered, OnlineSongSort.none),
+          item(
+            l10n.sortAlphabeticalAZ,
+            LucideIcons.arrowDownAZ,
+            OnlineSongSort.titleAsc,
+          ),
+          item(
+            l10n.sortAlphabeticalZA,
+            LucideIcons.arrowUpZA,
+            OnlineSongSort.titleDesc,
+          ),
+          item(l10n.sortArtistAsc, LucideIcons.mic2, OnlineSongSort.artist),
+          item(l10n.sortAlbumAsc, LucideIcons.disc, OnlineSongSort.album),
+          item(l10n.sortDuration, LucideIcons.clock, OnlineSongSort.duration),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final shown = sortOnlineSongs(_songs, _sort);
+    final shownSongs = [for (final s in shown) s.toSong()];
     final surface = Theme.of(context).colorScheme.surface;
     final accent = ref.watch(settingsProvider.select((s) => s.accent));
     final totalCount = _songs.length + _collections.length;
@@ -300,6 +403,7 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
             ),
           ),
           SafeArea(
+            top: false,
             child: CustomScrollView(
               controller: _controller,
               physics: const AlwaysScrollableScrollPhysics(
@@ -313,10 +417,7 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
                     titleKey: _titleKey,
                     title: widget.title,
                     onBack: () => Navigator.of(context).maybePop(),
-                    onAdd: _songs.isNotEmpty
-                        ? () => playOnlineSongs(ref, _songs, 0)
-                        : null,
-                    actionIcon: _songs.isNotEmpty ? LucideIcons.play : null,
+                    statusBarInset: MediaQuery.paddingOf(context).top,
                   ),
                 ),
 
@@ -385,7 +486,7 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
                                 label: l10n.playAll,
                                 onTap: () {
                                   AppHaptics.light();
-                                  playOnlineSongs(ref, _songs, 0);
+                                  playOnlineSongs(ref, shown, 0);
                                 },
                               ),
                               const SizedBox(width: AppSpacing.s12),
@@ -411,6 +512,42 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
                     ),
                   ),
                 ),
+
+                // What to do with the whole list; scrolls when names are long.
+                if (_songs.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.s20,
+                        0,
+                        AppSpacing.s20,
+                        AppSpacing.s16,
+                      ),
+                      child: Row(
+                        children: [
+                          _ActionPill(
+                            icon: const QueueAddIcon(size: 18),
+                            label: l10n.addToQueue,
+                            onTap: () => _addToQueue(shownSongs, l10n),
+                          ),
+                          const SizedBox(width: AppSpacing.s10),
+                          _ActionPill(
+                            icon: const Icon(LucideIcons.listPlus, size: 18),
+                            label: l10n.playlist,
+                            semanticLabel: l10n.addToPlaylists,
+                            onTap: () => _addToPlaylist(shownSongs, l10n),
+                          ),
+                          const SizedBox(width: AppSpacing.s10),
+                          _ActionPill(
+                            icon: const Icon(LucideIcons.arrowUpDown, size: 18),
+                            label: l10n.sortBy,
+                            onTap: () => _showSortSheet(l10n),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
 
                 // Optional Collection Kind Filter Pills
                 if (showCollectionFilters)
@@ -507,15 +644,15 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
                         sliver: SliverPadding(
                           padding: const EdgeInsets.all(AppSpacing.s6),
                           sliver: SliverList.builder(
-                            itemCount: _songs.length,
+                            itemCount: shownSongs.length,
                             itemBuilder: (context, i) {
-                              final song = _songs[i].toSong();
+                              final song = shownSongs[i];
                               return SongTile(
                                 key: ValueKey(
                                   'online-view-all-$i-${song.path}',
                                 ),
                                 song: song,
-                                songs: [for (final s in _songs) s.toSong()],
+                                songs: shownSongs,
                                 l10n: l10n,
                                 showAlbum: true,
                               );
@@ -606,6 +743,56 @@ class _OnlineViewAllScreenState extends ConsumerState<OnlineViewAllScreen> {
       ),
     );
   }
+}
+
+/// A 40 px labelled button under Play All.
+class _ActionPill extends StatelessWidget {
+  const _ActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.semanticLabel,
+  });
+
+  final Widget icon;
+  final String label;
+  final String? semanticLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: AppColors.white9,
+    shape: const StadiumBorder(),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: () {
+        AppHaptics.light();
+        onTap();
+      },
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s14),
+        child: Row(
+          children: [
+            IconTheme.merge(
+              data: const IconThemeData(color: Colors.white),
+              child: icon,
+            ),
+            const SizedBox(width: AppSpacing.s8),
+            Text(
+              label,
+              semanticsLabel: semanticLabel,
+              style: AppFonts.jostStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _GridCollectionCard extends StatelessWidget {

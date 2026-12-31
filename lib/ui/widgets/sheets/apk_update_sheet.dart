@@ -24,7 +24,10 @@ import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:looper_player/core/theme/app_tokens.dart';
 
 /// Shows the redesigned in-app update sheet matching the design spec.
-void showApkUpdateSheet(BuildContext context) {
+///
+/// With [buildNotes] it is the changelog of this build instead (see
+/// `build_changelog.dart`), without buttons.
+void showApkUpdateSheet(BuildContext context, {String? buildNotes}) {
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,
@@ -33,7 +36,7 @@ void showApkUpdateSheet(BuildContext context) {
     isScrollControlled: true,
     builder: (sheetContext) {
       final routeAnim = ModalRoute.of(sheetContext)?.animation;
-      const sheet = ApkUpdateSheet();
+      final sheet = ApkUpdateSheet(buildNotes: buildNotes);
       return SheetJelly(
         child: routeAnim != null
             ? FrozenByAnimations(animations: [routeAnim], child: sheet)
@@ -222,7 +225,10 @@ class _Changelog extends StatelessWidget {
 }
 
 class ApkUpdateSheet extends ConsumerWidget {
-  const ApkUpdateSheet({super.key});
+  const ApkUpdateSheet({super.key, this.buildNotes});
+
+  /// Release notes compiled into this build; null for a GitHub release.
+  final String? buildNotes;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -231,7 +237,8 @@ class ApkUpdateSheet extends ConsumerWidget {
     final appVersionAsync = ref.watch(appVersionProvider);
     final currentAppVersion = cleanVersion(appVersionAsync.value);
 
-    final release = update.release;
+    final isBuildNotes = buildNotes != null;
+    final release = isBuildNotes ? null : update.release;
     final asset = update.asset;
     final isUpToDate = update.phase == ApkUpdatePhase.upToDate;
 
@@ -251,7 +258,7 @@ class ApkUpdateSheet extends ConsumerWidget {
         ? cleanVersion(release?.tag)
         : displayVersion;
 
-    final changelog = parseChangelog(release?.notes ?? '');
+    final changelog = parseChangelog(buildNotes ?? release?.notes ?? '');
 
     final isLandscape = Responsive.isLandscape(MediaQuery.sizeOf(context));
 
@@ -291,7 +298,9 @@ class ApkUpdateSheet extends ConsumerWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          isUpToDate
+                          isBuildNotes
+                              ? l10n.updateWhatsNew
+                              : isUpToDate
                               ? l10n.updateAlreadyLatest
                               : l10n.updateAvailable,
                           style: AppFonts.familyStyle(
@@ -331,33 +340,34 @@ class ApkUpdateSheet extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () {
-                        AppHaptics.light();
-                        _showReleaseDetails(
-                          context,
-                          release,
-                          asset,
-                          isUpToDate,
-                          l10n,
-                        );
-                      },
-                      borderRadius: BorderRadius.circular(AppRadius.xl),
-                      // Figma Frame 68017's round "i" button.
-                      child: Container(
-                        width: 37,
-                        height: 37,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white.withValues(alpha: 0.05),
+                  if (!isBuildNotes)
+                    Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () {
+                          AppHaptics.light();
+                          _showReleaseDetails(
+                            context,
+                            release,
+                            asset,
+                            isUpToDate,
+                            l10n,
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(AppRadius.xl),
+                        // Figma Frame 68017's round "i" button.
+                        child: Container(
+                          width: 37,
+                          height: 37,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withValues(alpha: 0.05),
+                          ),
+                          alignment: Alignment.center,
+                          child: infoGlyph(),
                         ),
-                        alignment: Alignment.center,
-                        child: infoGlyph(),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -391,7 +401,10 @@ class ApkUpdateSheet extends ConsumerWidget {
                   const SizedBox(height: AppSpacing.s12),
                   ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * 0.22,
+                      // The buttons' room goes to the notes.
+                      maxHeight:
+                          MediaQuery.sizeOf(context).height *
+                          (isBuildNotes ? 0.5 : 0.22),
                     ),
                     child: SingleChildScrollView(
                       physics: const LooperScrollPhysics(),
@@ -402,121 +415,128 @@ class ApkUpdateSheet extends ConsumerWidget {
               ),
             ),
 
-            // Progress / Status indicator when busy or failed
-            if (update.phase == ApkUpdatePhase.downloading ||
-                update.phase == ApkUpdatePhase.verifying ||
-                update.phase == ApkUpdatePhase.installing ||
-                update.phase == ApkUpdatePhase.failed) ...[
-              const SizedBox(height: AppSpacing.s14),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s22),
-                child: _UpdateProgressStatus(update: update),
-              ),
-            ],
+            if (isBuildNotes) const SizedBox(height: AppSpacing.s16),
 
-            // Primary Action Button ("Install here.")
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.s22,
-                AppSpacing.s20,
-                AppSpacing.s22,
-                0,
-              ),
-              child: SizedBox(
-                height: 60,
-                width: double.infinity,
-                child: Material(
-                  color: Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(AppRadius.ml),
-                  child: InkWell(
-                    onTap: () => _handlePrimaryAction(context, ref, update),
+            if (!isBuildNotes) ...[
+              // Progress / Status indicator when busy or failed
+              if (update.phase == ApkUpdatePhase.downloading ||
+                  update.phase == ApkUpdatePhase.verifying ||
+                  update.phase == ApkUpdatePhase.installing ||
+                  update.phase == ApkUpdatePhase.failed) ...[
+                const SizedBox(height: AppSpacing.s14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s22,
+                  ),
+                  child: _UpdateProgressStatus(update: update),
+                ),
+              ],
+
+              // Primary Action Button ("Install here.")
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.s22,
+                  AppSpacing.s20,
+                  AppSpacing.s22,
+                  0,
+                ),
+                child: SizedBox(
+                  height: 60,
+                  width: double.infinity,
+                  child: Material(
+                    color: Colors.white.withValues(alpha: 0.05),
                     borderRadius: BorderRadius.circular(AppRadius.ml),
-                    child: Center(
-                      child: _buildPrimaryButtonContent(update, l10n),
+                    child: InkWell(
+                      onTap: () => _handlePrimaryAction(context, ref, update),
+                      borderRadius: BorderRadius.circular(AppRadius.ml),
+                      child: Center(
+                        child: _buildPrimaryButtonContent(update, l10n),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
 
-            // Secondary Buttons Row ("Open in web" | "No thanks")
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.s22,
-                AppSpacing.s10,
-                AppSpacing.s22,
-                AppSpacing.s16,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 56,
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(AppRadius.ml),
-                        child: InkWell(
-                          onTap: () async {
-                            AppHaptics.light();
-                            final url =
-                                release?.htmlUrl ?? AppLinks.githubReleasesWeb;
-                            try {
-                              await launchUrl(
-                                Uri.parse(url),
-                                mode: LaunchMode.externalApplication,
-                              );
-                            } catch (_) {}
-                          },
+              // Secondary Buttons Row ("Open in web" | "No thanks")
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.s22,
+                  AppSpacing.s10,
+                  AppSpacing.s22,
+                  AppSpacing.s16,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 56,
+                        child: Material(
+                          color: Colors.transparent,
                           borderRadius: BorderRadius.circular(AppRadius.ml),
-                          child: Center(
-                            child: Text(
-                              l10n.updateOpenInWeb,
-                              style: AppFonts.familyStyle(
-                                AppFonts.activeFontFamily,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.6),
-                                letterSpacing: -0.32,
+                          child: InkWell(
+                            onTap: () async {
+                              AppHaptics.light();
+                              final url =
+                                  release?.htmlUrl ??
+                                  AppLinks.githubReleasesWeb;
+                              try {
+                                await launchUrl(
+                                  Uri.parse(url),
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              } catch (_) {}
+                            },
+                            borderRadius: BorderRadius.circular(AppRadius.ml),
+                            child: Center(
+                              child: Text(
+                                l10n.updateOpenInWeb,
+                                style: AppFonts.familyStyle(
+                                  AppFonts.activeFontFamily,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white.withValues(alpha: 0.6),
+                                  letterSpacing: -0.32,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: AppSpacing.s12),
-                  Expanded(
-                    child: SizedBox(
-                      height: 56,
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(AppRadius.ml),
-                        child: InkWell(
-                          onTap: () {
-                            AppHaptics.light();
-                            ref.read(apkUpdateProvider.notifier).dismiss();
-                            Navigator.of(context).pop();
-                          },
+                    const SizedBox(width: AppSpacing.s12),
+                    Expanded(
+                      child: SizedBox(
+                        height: 56,
+                        child: Material(
+                          color: Colors.transparent,
                           borderRadius: BorderRadius.circular(AppRadius.ml),
-                          child: Center(
-                            child: Text(
-                              l10n.updateNoThanks,
-                              style: AppFonts.familyStyle(
-                                AppFonts.activeFontFamily,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.6),
-                                letterSpacing: -0.32,
+                          child: InkWell(
+                            onTap: () {
+                              AppHaptics.light();
+                              ref.read(apkUpdateProvider.notifier).dismiss();
+                              Navigator.of(context).pop();
+                            },
+                            borderRadius: BorderRadius.circular(AppRadius.ml),
+                            child: Center(
+                              child: Text(
+                                l10n.updateNoThanks,
+                                style: AppFonts.familyStyle(
+                                  AppFonts.activeFontFamily,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white.withValues(alpha: 0.6),
+                                  letterSpacing: -0.32,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

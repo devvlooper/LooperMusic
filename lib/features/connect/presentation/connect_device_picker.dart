@@ -27,6 +27,7 @@ import 'connect_pill.dart';
 import 'connect_playing_meter.dart';
 import 'connect_sheets.dart';
 import 'connect_ui.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
 
 /// Rebuilds [builder] when a Connect session starts, ends or changes device.
 /// `label` names the Connect button for screen readers and tooltips.
@@ -81,56 +82,11 @@ class ConnectNewsDot extends StatelessWidget {
   );
 }
 
-class ConnectDevicePickerButton extends StatelessWidget {
-  const ConnectDevicePickerButton({
-    super.key,
-    this.iconOnly = false,
-    this.color,
-    this.inactiveColor,
-    this.iconSize,
-  });
-
-  final bool iconOnly;
-  final Color? color;
-  final Color? inactiveColor;
-  final double? iconSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final runtime = ConnectRuntime.instance;
-    return ListenableBuilder(
-      listenable: runtime,
-      builder: (context, _) {
-        final remote = runtime.isControllingRemote;
-        final active = runtime.hasLiveSession;
-        final label = remote ? runtime.activeDeviceName : 'Devices';
-        final iconColor = active
-            ? (color ?? Theme.of(context).colorScheme.primary)
-            : (inactiveColor ?? color);
-        final icon = ConnectNewsDot(
-          child: Icon(LucideIcons.radio, size: iconSize, color: iconColor),
-        );
-        if (iconOnly) {
-          return IconButton(
-            tooltip: 'Looper Connect · $label',
-            onPressed: () => showConnectDevicePicker(context),
-            icon: icon,
-          );
-        }
-        return OutlinedButton.icon(
-          onPressed: () => showConnectDevicePicker(context),
-          icon: icon,
-          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        );
-      },
-    );
-  }
-}
-
 Future<void> showConnectDevicePicker(BuildContext context) =>
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
+      routeSettings: const RouteSettings(name: SheetBackdrop.holdStill),
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (context) => const _ConnectDevicePickerSheet(),

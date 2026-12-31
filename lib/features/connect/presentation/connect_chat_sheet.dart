@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/services/haptics/app_haptics.dart';
+import 'package:looper_player/core/services/storage/local_json_store.dart';
 import 'package:looper_player/core/theme/app_fonts.dart';
 import 'package:looper_player/core/theme/app_tokens.dart';
 import 'package:looper_player/core/utils/l10n.dart';
@@ -15,6 +16,7 @@ import 'package:looper_player/core/utils/motion.dart';
 import 'package:looper_player/features/playback/presentation/providers/playback/playback_notifier.dart';
 import 'package:looper_player/ui/widgets/common/optimized_image.dart';
 import 'package:looper_player/ui/widgets/sheets/app_bottom_sheet.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../connect_chat_notification.dart';
@@ -23,6 +25,7 @@ import '../connect_room.dart';
 import '../connect_runtime.dart';
 import '../connect_song_link.dart';
 import 'connect_group_map.dart';
+import 'connect_how_sheet.dart';
 import 'connect_ui.dart';
 
 /// The group chat of all connected devices, with what everybody did in
@@ -35,6 +38,7 @@ Future<void> showConnectChatSheet(BuildContext context) =>
       // Its own drag: the sheet stays where it is let go.
       enableDrag: false,
       backgroundColor: Colors.transparent,
+      routeSettings: const RouteSettings(name: SheetBackdrop.holdStill),
       builder: (_) => ConnectChatSheet(room: ConnectRuntime.instance.room),
     );
 
@@ -50,6 +54,16 @@ class ConnectChatSheet extends StatefulWidget {
 class _ConnectChatSheetState extends State<ConnectChatSheet> {
   final _scroll = ScrollController();
   final _reply = ValueNotifier<ConnectChatMessage?>(null);
+
+  /// The note about how the chat works goes away once it has been read.
+  static const _howReadKey = 'connect_chat_how_read_v1';
+  bool _showHow = LocalJsonStore.readSync(_howReadKey) != true;
+
+  Future<void> _howRead() async {
+    await showConnectHowSheet(context);
+    await LocalJsonStore.write(_howReadKey, true);
+    if (mounted) setState(() => _showHow = false);
+  }
 
   // Kept, so the keyboard sliding in doesn't rebuild the messages each frame.
   late final _feed = _Feed(
@@ -191,6 +205,14 @@ class _ConnectChatSheetState extends State<ConnectChatSheet> {
       children: [
         // No room for it over a keyboard in landscape.
         if (height > 340) _members,
+        // Makes room for the messages as the keyboard slides in.
+        ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: (1 - keyboard / 120).clamp(0, 1),
+            child: _showHow ? _HowNote(onRead: _howRead) : null,
+          ),
+        ),
         Expanded(child: _feed),
         _typing,
         const SizedBox(height: AppSpacing.s10),
@@ -198,6 +220,62 @@ class _ConnectChatSheetState extends State<ConnectChatSheet> {
       ],
     ),
   );
+}
+
+/// Under the card: where the messages go, and the way to the rest of it.
+class _HowNote extends StatelessWidget {
+  const _HowNote({required this.onRead});
+
+  final Future<void> Function() onRead;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = connectSubtitleStyle.copyWith(
+      fontSize: 13,
+      color: Colors.white.withValues(alpha: 0.6),
+      height: 18 / 13,
+    );
+    return Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(15),
+        onTap: () {
+          AppHaptics.light();
+          unawaited(onRead());
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.s20,
+            vertical: AppSpacing.s10,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(LucideIcons.link2, size: 17, color: style.color),
+              const SizedBox(width: AppSpacing.s10),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    text: '${context.l10n.connectChatNote} ',
+                    children: [
+                      TextSpan(
+                        text: context.l10n.connectAboutHowTitle,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ],
+                  ),
+                  style: style,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The card over the chat: who is in it, and a swipe away how they are all
@@ -329,7 +407,9 @@ class _Members extends StatelessWidget {
       // Also those only linked with someone else in the group.
       final ids = {
         ...room.linked(),
-        for (final m in group.members.skip(1)) m.id,
+        // Further away: never Live with this device.
+        if (ConnectChatNotification.online.value)
+          for (final m in group.members.skip(1)) m.id,
         ...here,
       }.toList();
       // Those in the chat first, so theirs are the faces that show.
@@ -1107,8 +1187,7 @@ class _MessageCard extends StatelessWidget {
     final mine = message.isMine;
     final quote = message.replyTo;
     final lyrics = message.lyrics;
-    final big =
-        quote == null && lyrics == null && _isBigEmoji(message.text);
+    final big = quote == null && lyrics == null && _isBigEmoji(message.text);
     final still = Motion.reducedOf(context);
     final fill = lyrics == null ? ConnectColors.card : Color(lyrics.background);
     // Readable on whatever colour the sender picked for the card.
@@ -1136,10 +1215,7 @@ class _MessageCard extends StatelessWidget {
     final meta = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          _time(context, message.at),
-          style: _small.copyWith(color: faint),
-        ),
+        Text(_time(context, message.at), style: _small.copyWith(color: faint)),
         if (mine) ...[
           const SizedBox(width: AppSpacing.s4),
           AnimatedSwitcher(

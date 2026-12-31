@@ -17,6 +17,7 @@ import 'package:looper_player/ui/widgets/common/playlist_reorderable_listener.da
 import 'package:looper_player/ui/widgets/common/song_playback_overlay.dart';
 import 'package:looper_player/ui/widgets/common/collection_scroll_to_end.dart';
 import 'package:looper_player/ui/widgets/collection_detail/collection_hero.dart';
+import 'package:looper_player/ui/widgets/collection_detail/playlist_reorder_screen.dart';
 import 'package:looper_player/ui/widgets/sheets/app_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/sheets/sort_menu_sheet.dart';
 import 'package:looper_player/ui/widgets/sheets/add_to_playlist_sheet.dart';
@@ -46,6 +47,7 @@ import 'package:looper_player/features/online/presentation/online_widgets.dart';
 import 'package:looper_player/features/artwork/data/animated_artwork_service.dart';
 import 'package:looper_player/features/artwork/presentation/widgets/animated_artwork_widget.dart';
 import 'package:looper_player/core/theme/app_tokens.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
 part 'collection_header.dart';
 part 'sort_sheet.dart';
 part 'playlist_options.dart';
@@ -372,8 +374,7 @@ class CollectionDetailView extends ConsumerWidget {
                             playlist: reactivePlaylist,
                             album: reactiveAlbum,
                             artist: reactiveArtist,
-                            canReorder:
-                                canReorderPlaylist && sortedSongs.length > 1,
+                            savedOrder: songsToRender,
                           ),
                         ),
                       ),
@@ -414,10 +415,15 @@ class CollectionDetailView extends ConsumerWidget {
                             itemCount: sortedSongs.length,
                             onReorderStart: (_) => AppHaptics.medium(),
                             onReorder: (oldIndex, newIndex) {
-                              PlaylistService.reorderSong(
-                                reactivePlaylist,
-                                oldIndex,
-                                newIndex,
+                              // newIndex still counts the dragged row.
+                              if (newIndex > oldIndex) newIndex -= 1;
+                              final order = [
+                                for (final s in sortedSongs) s.path,
+                              ];
+                              order.insert(newIndex, order.removeAt(oldIndex));
+                              PlaylistService.saveOrder(
+                                reactivePlaylist.id,
+                                order,
                               );
                             },
                           )

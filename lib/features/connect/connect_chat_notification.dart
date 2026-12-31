@@ -24,9 +24,19 @@ abstract final class ConnectChatNotification {
   static final enabled = ValueNotifier(true);
   static final sound = ValueNotifier(true);
 
+  /// Chat with devices that are online but not Live, on every platform.
+  static const _onlineKey = 'connect_chat_online_v1';
+  static final online = ValueNotifier(true);
+
+  static Future<void> setOnline(bool value) async {
+    online.value = value;
+    await LocalJsonStore.write(_onlineKey, value);
+  }
+
   static Future<void> load() async {
     enabled.value = await LocalJsonStore.read(_key) != false;
     sound.value = await LocalJsonStore.read(_soundKey) != false;
+    online.value = await LocalJsonStore.read(_onlineKey) != false;
   }
 
   static Future<void> setSound(bool value) async {

@@ -2,7 +2,12 @@
 /// were obtained (login WebView, a microG web sign-in link, or a pasted
 /// header).
 class AuthSession {
-  const AuthSession._(this.cookie, {this.displayName, this.microgAccount});
+  const AuthSession._(
+    this.cookie, {
+    this.displayName,
+    this.microgAccount,
+    this.microgPackage,
+  });
 
   /// A session, or null when [header] has no SAPISID (not signed in).
   /// Accepts a bare `a=b; c=d` header or one pasted with its `Cookie:` name.
@@ -10,6 +15,7 @@ class AuthSession {
     String header, {
     String? displayName,
     String? microgAccount,
+    String? microgPackage,
   }) {
     final cookie = header
         .trim()
@@ -19,6 +25,7 @@ class AuthSession {
       cookie,
       displayName: displayName,
       microgAccount: microgAccount,
+      microgPackage: microgPackage,
     );
     return session.sapisid == null ? null : session;
   }
@@ -31,6 +38,9 @@ class AuthSession {
 
   /// The GmsCore account (an email) when microG signed this session in.
   final String? microgAccount;
+
+  /// Which GmsCore app holds [microgAccount], so renewal asks the same one.
+  final String? microgPackage;
 
   /// SAPISID, or its `__Secure-3PAPISID` twin (same value).
   String? get sapisid {
@@ -52,12 +62,14 @@ class AuthSession {
     cookie,
     displayName: name ?? displayName,
     microgAccount: microgAccount,
+    microgPackage: microgPackage,
   );
 
   Map<String, dynamic> toJson() => {
     'cookie': cookie,
     'displayName': ?displayName,
     'microgAccount': ?microgAccount,
+    'microgPackage': ?microgPackage,
   };
 
   static AuthSession? fromJson(Object? json) {
@@ -68,6 +80,7 @@ class AuthSession {
             cookie,
             displayName: json['displayName'] as String?,
             microgAccount: json['microgAccount'] as String?,
+            microgPackage: json['microgPackage'] as String?,
           )
         : null;
   }

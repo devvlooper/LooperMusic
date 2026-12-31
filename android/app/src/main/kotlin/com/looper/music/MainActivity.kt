@@ -1077,7 +1077,7 @@ class MainActivity : FlutterActivity() {
         val data = intent?.data ?: return null
         if (intent.action != Intent.ACTION_VIEW) return null
         val ours = (data.scheme == "looper" && data.host == "connect") ||
-            (data.scheme == "https" && data.host == "looper-player.web.app")
+            (data.scheme == "https" && data.host in setOf("looperplayer.web.app", "looper-player.web.app"))
         return if (ours) data.toString() else null
     }
 

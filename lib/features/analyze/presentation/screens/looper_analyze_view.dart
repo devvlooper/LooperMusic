@@ -8,6 +8,8 @@ import 'package:looper_player/core/providers/navigation_provider.dart';
 import 'package:looper_player/features/analyze/domain/analyze_models.dart';
 import 'package:looper_player/features/analyze/presentation/providers/analyze_notifier.dart';
 import 'package:looper_player/features/analyze/presentation/widgets/analyze_activity_heatmap.dart';
+import 'package:looper_player/features/analyze/presentation/widgets/analyze_share_sheet.dart';
+import 'package:looper_player/features/analyze/presentation/widgets/analyze_common.dart';
 import 'package:looper_player/features/analyze/presentation/widgets/analyze_genre_donut.dart';
 import 'package:looper_player/features/analyze/presentation/widgets/analyze_hero_card.dart';
 import 'package:looper_player/features/analyze/presentation/widgets/analyze_highlights.dart';
@@ -18,6 +20,7 @@ import 'package:looper_player/features/analyze/presentation/widgets/analyze_top_
 import 'package:looper_player/features/analyze/presentation/widgets/analyze_trend_chart.dart';
 import 'package:looper_player/features/analyze/presentation/widgets/staggered_reveal.dart';
 import 'package:looper_player/features/playback/presentation/providers/playback/playback_notifier.dart';
+import 'package:looper_player/features/settings/presentation/widgets/style_sheet_controls.dart';
 import 'package:looper_player/ui/android/widgets/premium_section.dart';
 import 'package:looper_player/ui/widgets/common/empty_state_card.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -34,8 +37,11 @@ class LooperAnalyzeView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final snapshot = ref.watch(analyzeSnapshotProvider);
+    // All time decides whether there is anything to show at all.
+    final total = ref.watch(analyzeSnapshotProvider);
+    final snapshot = ref.watch(analyzePeriodSnapshotProvider);
     final accent = Theme.of(context).colorScheme.primary;
+    final l10n = context.l10n;
     return PopScope(
       canPop: true,
       onPopInvokedWithResult: (didPop, result) {
@@ -48,26 +54,164 @@ class LooperAnalyzeView extends ConsumerWidget {
         color: Colors.transparent,
         child: Scaffold(
           backgroundColor: Colors.black,
-          body: Stack(
-            children: [
-              SafeArea(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _Header(snapshot: snapshot),
+          body: SafeArea(
+            child: DefaultTabController(
+              length: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _Header(snapshot: snapshot),
+                  // Nothing while reading, so "no history" never flashes.
+                  if (total.isLoading)
+                    const Spacer()
+                  else if (!total.hasHistory)
                     Expanded(
-                      child: snapshot.hasHistory
-                          ? _AnalyzeBody(snapshot: snapshot, accent: accent)
-                          : EmptyStateCard(
-                              icon: LucideIcons.barChart3,
-                              title: context.l10n.noListeningHistoryYet,
-                              subtitle: context.l10n.noListeningHistoryYetDesc,
-                              accentColor: accent,
+                      child: EmptyStateCard(
+                        icon: LucideIcons.barChart3,
+                        title: l10n.noListeningHistoryYet,
+                        subtitle: l10n.noListeningHistoryYetDesc,
+                        accentColor: accent,
+                      ),
+                    )
+                  else ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.s16,
+                      ),
+                      child: StyleSegmentedChoice<AnalyzePeriod>(
+                        values: AnalyzePeriod.values,
+                        selected: ref.watch(analyzePeriodChoiceProvider),
+                        label: (period) => analyzePeriodLabel(context, period),
+                        accent: accent,
+                        onSelected: ref
+                            .read(analyzePeriodChoiceProvider.notifier)
+                            .set,
+                      ),
+                    ),
+                    TabBar(
+                      indicatorColor: accent,
+                      labelColor: Colors.white,
+                      unselectedLabelColor: Colors.white60,
+                      dividerColor: Colors.white10,
+                      onTap: (_) => AppHaptics.selection(),
+                      tabs: [
+                        Tab(text: l10n.analyzeOverview),
+                        Tab(text: l10n.analyzeTop),
+                        Tab(text: l10n.analyzeHabits),
+                      ],
+                    ),
+                    Expanded(
+                      child: snapshot.isLoading
+                          ? const SizedBox.shrink()
+                          : TabBarView(
+                              children: [
+                                for (final sections in _tabs(
+                                  ref,
+                                  snapshot,
+                                  accent,
+                                ))
+                                  snapshot.hasHistory
+                                      ? _TabBody(sections: sections)
+                                      : EmptyStateCard(
+                                          icon: LucideIcons.barChart3,
+                                          title: l10n.analyzeNothingInPeriod,
+                                          subtitle:
+                                              l10n.noListeningHistoryYetDesc,
+                                          accentColor: accent,
+                                        ),
+                              ],
                             ),
                     ),
                   ],
-                ),
+                ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Overview, Top and Habits, in that order.
+  List<List<Widget>> _tabs(
+    WidgetRef ref,
+    AnalyzeSnapshot snapshot,
+    Color accent,
+  ) {
+    final songs = snapshot.topSongs;
+    return [
+      [
+        if (songs.isNotEmpty)
+          AnalyzeHeroCard(
+            stat: songs.first,
+            accent: accent,
+            onPlay: () => ref
+                .read(playbackProvider.notifier)
+                .setPlaylist(songs.map((s) => s.song).toList()),
+          ),
+        AnalyzeOverview(snapshot: snapshot, accent: accent),
+        AnalyzeHighlights(snapshot: snapshot, accent: accent),
+      ],
+      [
+        if (songs.isNotEmpty)
+          AnalyzeTopSongsSection(topSongs: songs, accent: accent),
+        if (snapshot.topArtists.isNotEmpty)
+          AnalyzeTopArtistsSection(
+            topArtists: snapshot.topArtists,
+            accent: accent,
+          ),
+        if (snapshot.topAlbums.isNotEmpty)
+          AnalyzeTopAlbumsSection(
+            topAlbums: snapshot.topAlbums,
+            accent: accent,
+          ),
+        if (snapshot.topGenres.isNotEmpty)
+          AnalyzeGenreDonut(genres: snapshot.topGenres),
+      ],
+      [
+        AnalyzeTrendChart(
+          dailyCounts: snapshot.dailyCounts,
+          accent: accent,
+          period: snapshot.period,
+        ),
+        AnalyzeActivityHeatmap(grid: snapshot.activityGrid, accent: accent),
+      ],
+    ];
+  }
+}
+
+class _TabBody extends StatelessWidget {
+  const _TabBody({required this.sections});
+
+  final List<Widget> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.s16,
+        AppSpacing.s16,
+        AppSpacing.s16,
+        160,
+      ),
+      physics: const LooperScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      // Kept readable on tablets and in landscape.
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < sections.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 26),
+                  child: StaggeredReveal(
+                    delay: Duration(milliseconds: 60 * i),
+                    child: sections[i],
+                  ),
+                ),
             ],
           ),
         ),
@@ -126,10 +270,14 @@ class _Header extends ConsumerWidget {
                 ),
                 if (snapshot.hasHistory)
                   Text(
-                    context.l10n.analyzePlaysAndSongs(
-                      snapshot.totalPlays,
-                      snapshot.uniqueSongsPlayed,
-                    ),
+                    snapshot.period == AnalyzePeriod.all
+                        ? context.l10n.analyzeAllTimeSongs(
+                            snapshot.uniqueSongsPlayed,
+                          )
+                        : context.l10n.analyzePlaysAndSongs(
+                            snapshot.totalPlays,
+                            snapshot.uniqueSongsPlayed,
+                          ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppFonts.jostStyle(
@@ -140,91 +288,28 @@ class _Header extends ConsumerWidget {
               ],
             ),
           ),
+          if (snapshot.hasHistory)
+            PremiumSection(
+              borderRadius: BorderRadius.circular(AppRadius.xxxl),
+              width: 48,
+              height: 48,
+              useExpanded: false,
+              forceNoBlur: true,
+              onTap: () {
+                AppHaptics.light();
+                showAnalyzeShareSheet(context, snapshot);
+              },
+              child: Tooltip(
+                message: context.l10n.analyzeShare,
+                child: const Icon(
+                  LucideIcons.share2,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+            ),
         ],
       ),
-    );
-  }
-}
-
-class _AnalyzeBody extends ConsumerWidget {
-  final AnalyzeSnapshot snapshot;
-  final Color accent;
-  const _AnalyzeBody({required this.snapshot, required this.accent});
-
-  /// Past this width the report splits into two columns (landscape phones,
-  /// tablets); below it, one column.
-  static const double _twoColumnWidth = 720;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final topSong = snapshot.topSongs.isNotEmpty
-        ? snapshot.topSongs.first
-        : null;
-
-    final lead = <Widget>[
-      if (topSong != null)
-        AnalyzeHeroCard(
-          stat: topSong,
-          accent: accent,
-          onPlay: () => ref
-              .read(playbackProvider.notifier)
-              .setPlaylist(snapshot.topSongs.map((s) => s.song).toList()),
-        ),
-      AnalyzeOverview(snapshot: snapshot, accent: accent),
-      AnalyzeHighlights(snapshot: snapshot, accent: accent),
-      if (snapshot.topSongs.isNotEmpty)
-        AnalyzeTopSongsSection(topSongs: snapshot.topSongs, accent: accent),
-    ];
-    final rest = <Widget>[
-      if (snapshot.topArtists.isNotEmpty)
-        AnalyzeTopArtistsSection(
-          topArtists: snapshot.topArtists,
-          accent: accent,
-        ),
-      AnalyzeTrendChart(dailyCounts: snapshot.dailyCounts, accent: accent),
-      if (snapshot.topGenres.isNotEmpty)
-        AnalyzeGenreDonut(genres: snapshot.topGenres),
-      if (snapshot.topAlbums.isNotEmpty)
-        AnalyzeTopAlbumsSection(topAlbums: snapshot.topAlbums, accent: accent),
-      AnalyzeActivityHeatmap(grid: snapshot.activityGrid, accent: accent),
-    ];
-
-    Widget column(List<Widget> sections, {int delayOffset = 0}) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < sections.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 26),
-            child: StaggeredReveal(
-              delay: Duration(milliseconds: 60 * (i + delayOffset)),
-              child: sections[i],
-            ),
-          ),
-      ],
-    );
-
-    final twoColumns = MediaQuery.sizeOf(context).width >= _twoColumnWidth;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.s16,
-        AppSpacing.s4,
-        AppSpacing.s16,
-        160,
-      ),
-      physics: const LooperScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      child: twoColumns
-          ? Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: column(lead)),
-                const SizedBox(width: AppSpacing.s20),
-                Expanded(child: column(rest, delayOffset: 1)),
-              ],
-            )
-          : column([...lead, ...rest]),
     );
   }
 }

@@ -375,7 +375,7 @@ class InnerTube {
       if (res.statusCode == 401 &&
           auth.isNotEmpty &&
           !retried &&
-          await AccountAuth.instance.recover()) {
+          await AccountAuth.instance.recover(auth['Cookie'])) {
         retried = true;
         continue;
       }

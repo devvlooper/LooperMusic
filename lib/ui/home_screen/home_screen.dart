@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:looper_player/core/providers/providers.dart';
 import 'package:looper_player/core/services/update/apk_installer.dart';
 import 'package:looper_player/core/services/update/apk_update_notifier.dart';
+import 'package:looper_player/core/services/update/build_changelog.dart';
 import 'package:looper_player/core/services/update/update_service.dart';
 import 'package:looper_player/features/connect/connect_runtime.dart';
 import 'package:looper_player/features/connect/connect_status_notification.dart';
@@ -12,6 +13,8 @@ import 'package:looper_player/features/library/presentation/providers/library/li
 import 'package:looper_player/features/playback/presentation/providers/playback/playback_notifier.dart';
 import 'package:looper_player/features/settings/presentation/providers/settings_notifier.dart';
 import 'package:looper_player/ui/widgets/sheets/apk_update_sheet.dart';
+
+import 'package:looper_player/ui/welcome/welcome_screen.dart';
 
 import '../android/shell/android_main_screen.dart';
 
@@ -66,6 +69,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// the update sheet; every other build is pointed at its store or the
   /// release page.
   Future<void> _checkForUpdates() async {
+    // One sheet per launch: a local build's own notes come first. They wait
+    // for the next launch while the welcome screen is up.
+    if (ref.read(welcomeBypassedProvider)) {
+      final notes = await BuildChangelog.takeUnseen();
+      if (!mounted) return;
+      if (notes != null) return showApkUpdateSheet(context, buildNotes: notes);
+    }
     if (!ApkInstaller.supported) return UpdateService.checkForUpdates();
     final prompt = await ref.read(apkUpdateProvider.notifier).checkOnLaunch();
     if (prompt && mounted) showApkUpdateSheet(context);

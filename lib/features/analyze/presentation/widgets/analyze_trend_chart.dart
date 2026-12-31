@@ -14,11 +14,13 @@ import 'package:looper_player/core/theme/app_tokens.dart';
 class AnalyzeTrendChart extends StatelessWidget {
   final List<DailyCount> dailyCounts;
   final Color accent;
+  final AnalyzePeriod period;
 
   const AnalyzeTrendChart({
     super.key,
     required this.dailyCounts,
     required this.accent,
+    this.period = AnalyzePeriod.all,
   });
 
   @override
@@ -26,7 +28,10 @@ class AnalyzeTrendChart extends StatelessWidget {
     final total = dailyCounts.fold<int>(0, (sum, d) => sum + d.plays);
     final average = dailyCounts.isEmpty ? 0.0 : total / dailyCounts.length;
     final locale = analyzeLocale(context);
-    final dateFormat = DateFormat.MMMd(locale);
+    final monthly = period == AnalyzePeriod.year;
+    final dateFormat = monthly
+        ? DateFormat.yMMM(locale)
+        : DateFormat.MMMd(locale);
     final dateStyle = AppFonts.jostStyle(
       color: Colors.white.withValues(alpha: 0.4),
       fontSize: 11,
@@ -37,7 +42,11 @@ class AnalyzeTrendChart extends StatelessWidget {
       children: [
         AnalyzeSectionHeader(
           title: context.l10n.listeningTrend,
-          subtitle: context.l10n.last30Days,
+          subtitle: switch (period) {
+            AnalyzePeriod.week => context.l10n.last7Days,
+            AnalyzePeriod.year => context.l10n.last12Months,
+            _ => context.l10n.last30Days,
+          },
         ),
         AnalyzeCard(
           padding: const EdgeInsets.fromLTRB(
@@ -58,18 +67,19 @@ class AnalyzeTrendChart extends StatelessWidget {
                   letterSpacing: -0.5,
                 ),
               ),
-              Text(
-                context.l10n.analyzeAvgPerDay(
-                  NumberFormat.decimalPatternDigits(
-                    locale: locale,
-                    decimalDigits: 1,
-                  ).format(average),
+              if (!monthly)
+                Text(
+                  context.l10n.analyzeAvgPerDay(
+                    NumberFormat.decimalPatternDigits(
+                      locale: locale,
+                      decimalDigits: 1,
+                    ).format(average),
+                  ),
+                  style: AppFonts.jostStyle(
+                    color: Colors.white.withValues(alpha: 0.5),
+                    fontSize: 12,
+                  ),
                 ),
-                style: AppFonts.jostStyle(
-                  color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 12,
-                ),
-              ),
               const SizedBox(height: AppSpacing.s16),
               SizedBox(
                 height: 110,

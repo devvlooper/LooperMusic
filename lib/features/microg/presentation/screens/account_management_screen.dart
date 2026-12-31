@@ -11,6 +11,7 @@ import 'package:looper_player/features/microg/presentation/providers/auth_provid
 import 'package:looper_player/features/microg/presentation/screens/web_login_screen.dart';
 import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:looper_player/features/online/data/online_settings.dart';
 import 'package:looper_player/features/online/data/sync_queue.dart';
 import 'package:looper_player/core/services/haptics/app_haptics.dart';
@@ -43,11 +44,15 @@ class _AccountManagementScreenState
       AppFonts.jostStyle(color: Colors.white, fontWeight: FontWeight.w500);
   TextStyle _sub() => AppFonts.jostStyle(color: Colors.white54, fontSize: 12);
 
-  Future<void> _microgSignIn(MicrogInfo info) async {
-    final link = await ref.read(authProvider.notifier).microgLink(info);
+  Future<void> _microgSignIn(MicrogProvider provider) async {
+    final link = await ref.read(authProvider.notifier).microgLink(provider);
     if (link == null || !mounted) return;
     await _webSignIn(
-      WebLoginScreen(startUrl: link.url, microgAccount: link.account),
+      WebLoginScreen(
+        startUrl: link.url,
+        microgAccount: link.account,
+        microgPackage: provider.package,
+      ),
     );
   }
 
@@ -214,7 +219,8 @@ class _AccountManagementScreenState
               onTap: notifier.signOut,
             ),
           ] else ...[
-            if (microg != null && microg.usable)
+            // One row per usable provider: after a failed try, pick another.
+            for (final p in microg?.usable ?? const <MicrogProvider>[])
               ListTile(
                 enabled: !busy,
                 leading: const Icon(
@@ -222,8 +228,12 @@ class _AccountManagementScreenState
                   color: Colors.white70,
                 ),
                 title: Text(l10n.accountSignInMicrog, style: _title()),
-                subtitle: Text(l10n.accountSignInMicrogDesc, style: _sub()),
-                onTap: () => _microgSignIn(microg),
+                subtitle: Text(
+                  '${l10n.accountSignInMicrogDesc}\n'
+                  '${[p.name, ?p.version].join(' ')}',
+                  style: _sub(),
+                ),
+                onTap: () => _microgSignIn(p),
               ),
             ListTile(
               enabled: !busy,
@@ -247,6 +257,8 @@ class _AccountManagementScreenState
               ),
               onTap: () => _webSignIn(),
             ),
+            if (Platform.isAndroid && microg != null && microg.usable.isEmpty)
+              ..._providerHelp(l10n, microg),
           ],
           Padding(
             padding: const EdgeInsets.all(AppSpacing.s16),
@@ -256,6 +268,33 @@ class _AccountManagementScreenState
       ),
     );
   }
+
+  static const _providerPages = {
+    'ReVanced GmsCore': 'https://github.com/ReVanced/GmsCore/releases/latest',
+    'Morphe MicroG':
+        'https://github.com/MorpheApp/morphe-microg/releases/latest',
+    'microG': 'https://github.com/microg/GmsCore/releases/latest',
+  };
+
+  /// Why there is no microG button, and where to get a provider.
+  List<Widget> _providerHelp(AppLocalizations l10n, MicrogInfo info) => [
+    _note(
+      info.providers.isNotEmpty
+          ? l10n.accountProviderUnusable(info.providers.first.name)
+          : info.playServices
+          ? l10n.accountPlayServicesOnly
+          : l10n.accountNoProvider,
+      Colors.white54,
+    ),
+    for (final MapEntry(:key, :value) in _providerPages.entries)
+      ListTile(
+        dense: true,
+        leading: const Icon(LucideIcons.externalLink, color: Colors.white70),
+        title: Text(l10n.accountGetProvider(key), style: _title()),
+        onTap: () =>
+            launchUrl(Uri.parse(value), mode: LaunchMode.externalApplication),
+      ),
+  ];
 
   Widget _note(String text, Color color) => Padding(
     padding: const EdgeInsets.symmetric(

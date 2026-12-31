@@ -415,10 +415,10 @@ class _ConnectDirectScreenState extends State<ConnectDirectScreen> {
   List<Widget> _body() => switch (_step) {
     _Step.start => [
       _card(
-        'Phone to phone, no server',
+        context.l10n.connectHowServer,
         'Send an invite in any chat, or paste one you got. The link is '
-            'encrypted. Codes include this phone\'s network address, so send '
-            'them only to the person you want to connect with.',
+        'encrypted. Codes include this phone\'s network address, so send '
+        'them only to the person you want to connect with.',
       ),
       _gap,
       ConnectButton(

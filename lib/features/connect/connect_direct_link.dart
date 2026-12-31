@@ -8,6 +8,7 @@ import 'package:looper_player/features/library/domain/models/models.dart';
 
 import 'connect_direct_codes.dart';
 import 'connect_direct_host.dart';
+import 'connect_meeting_point.dart';
 import 'connect_pairing_service.dart';
 import 'connect_routes.dart';
 import 'connect_rtc_transport.dart';
@@ -112,6 +113,16 @@ class ConnectDirectLinks {
       }),
     );
   }
+
+  /// Where missing phones are found when they can't be called directly.
+  late final ConnectMeetingPoint meeting = ConnectMeetingPoint(
+    call: _callAtMeeting,
+    answer: (request) async => (await _acceptRelink(request))?.reply,
+    endpoints: endpoints,
+    onEndpoints: (id, found) => unawaited(
+      saved.setEndpoints(id, ConnectSavedLinks.validEndpoints(found)),
+    ),
+  );
 
   bool isPending(String sid) => _pending.containsKey(sid);
 
@@ -221,18 +232,54 @@ class ConnectDirectLinks {
   }
 
   Future<bool> _relink(TrustedDevice device) async {
+    final endpoint = await firstReachableEndpoint(
+      saved.endpointsOf(device.deviceId),
+    );
+    if (endpoint == null) return false;
+    return _callSaved(device, (request) async {
+      final route = await sendRelinkRequest(endpoint, request);
+      if (route == null) return null;
+      return (
+        reply: route.reply,
+        route: (host: route.host, port: route.port, tunnelKey: route.tunnelKey),
+      );
+    });
+  }
+
+  /// The same call, with the request and reply left at the meeting point.
+  Future<bool> _callAtMeeting(
+    TrustedDevice device,
+    Future<String?> Function(String request) exchange,
+  ) async {
+    final id = device.deviceId;
+    // A direct call under way goes first: two would open two links.
+    if (await _relinking[id] == true) return true;
+    return _relinking[id] ??=
+        _callSaved(device, (request) async {
+          final reply = await exchange(request);
+          return reply == null ? null : (reply: reply, route: null);
+        }).whenComplete(() {
+          _relinking.remove(id);
+        });
+  }
+
+  Future<bool> _callSaved(
+    TrustedDevice device,
+    Future<
+      ({String reply, ({String host, int port, String tunnelKey})? route})?
+    >
+    Function(String request)
+    exchange,
+  ) async {
     final id = device.deviceId;
     String? sid;
     try {
-      final endpoint = await firstReachableEndpoint(saved.endpointsOf(id));
-      if (endpoint == null) return false;
       final local = await _identity.load();
       final invite = await _offer(name: await localName!(), relink: device);
       sid = invite.sid;
       final link = invite.toLink();
       final at = DateTime.now().millisecondsSinceEpoch;
-      final route = await sendRelinkRequest(
-        endpoint,
+      final answer = await exchange(
         jsonEncode({
           'from': local.deviceId,
           'at': at,
@@ -242,16 +289,12 @@ class ConnectDirectLinks {
           ),
         }),
       );
-      final reply = ConnectDirectReply.tryParse(route?.reply ?? '');
-      if (route == null || reply == null) return false;
+      final reply = ConnectDirectReply.tryParse(answer?.reply ?? '');
+      if (reply == null) return false;
       final accepted = await acceptReply(reply);
-      unawaited(
-        _tunnelIfNeeded(sid, (
-          host: route.host,
-          port: route.port,
-          tunnelKey: route.tunnelKey,
-        ), accepted.opened),
-      );
+      if (answer?.route case final route?) {
+        unawaited(_tunnelIfNeeded(sid, route, accepted.opened));
+      }
       await accepted.opened.timeout(_relinkLifetime);
       return true;
     } catch (error) {
@@ -517,6 +560,7 @@ class ConnectDirectLinks {
   Future<void> cancelJoin(String sid) => rtc.cancel(sid);
 
   Future<void> stop() async {
+    meeting.stop();
     for (final sid in _pending.keys.toList()) {
       await _expire(sid);
     }

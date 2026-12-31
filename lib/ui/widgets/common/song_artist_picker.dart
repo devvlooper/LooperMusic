@@ -8,6 +8,7 @@ import 'package:looper_player/ui/widgets/sheets/app_bottom_sheet.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:looper_player/core/theme/app_tokens.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
 
 /// Which of [song]'s artists to open. A song with one artist returns it
 /// straight away; with several, the user picks one (a bottom sheet on
@@ -50,6 +51,7 @@ Future<String?> pickSongArtist(BuildContext context, Song song) async {
   return showModalBottomSheet<String>(
     context: context,
     useRootNavigator: true,
+    routeSettings: const RouteSettings(name: SheetBackdrop.holdStill),
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (context) => AppBottomSheetContainer(

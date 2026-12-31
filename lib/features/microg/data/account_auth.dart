@@ -1,5 +1,7 @@
 import 'package:looper_player/features/online/data/online_settings.dart';
 import 'package:flutter/foundation.dart';
+import 'package:looper_player/core/utils/logger_helper.dart';
+import 'package:looper_player/features/microg/data/microg_renewal.dart';
 import 'package:looper_player/features/microg/domain/auth_session.dart';
 import 'package:looper_player/features/microg/data/auth_store.dart';
 import 'package:looper_player/features/microg/data/microg_platform.dart';
@@ -53,13 +55,43 @@ class AccountAuth {
     };
   }
 
-  /// After a 401. Cookies cannot be renewed in the background, so the
-  /// session expires and the user signs in again; no retry.
-  // shortcut: a microG session could be renewed silently with a fresh
-  // weblogin link; add that if microG users see expiries often.
-  Future<bool> recover() async {
+  /// Replaced in tests.
+  Future<AuthSession?> Function(AuthSession) renewer = MicrogRenewal.renew;
+
+  Future<bool>? _recovering;
+  DateTime? _renewedAt;
+
+  /// After a 401 on a request signed with [usedCookie]; true means retry. A
+  /// microG session is renewed without any dialog. Otherwise, or when that
+  /// fails, the session expires and the user signs in again.
+  Future<bool> recover(String? usedCookie) {
     final s = _session;
-    if (s == null) return false;
+    if (s == null) return Future.value(false);
+    // A late 401 from before a renewal: the current cookie is already newer.
+    if (usedCookie != s.cookie) return Future.value(true);
+    return _recovering ??= _recover(s).whenComplete(() => _recovering = null);
+  }
+
+  Future<bool> _recover(AuthSession s) async {
+    final last = _renewedAt;
+    // A fresh cookie refused again would otherwise renew forever.
+    final justRenewed =
+        last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10);
+    if (signedIn && s.microgAccount != null && !justRenewed) {
+      try {
+        final fresh = await renewer(s);
+        if (_session != s) return false; // signed out or replaced meanwhile
+        if (fresh != null) {
+          _renewedAt = DateTime.now();
+          await commit(fresh.withName(s.displayName));
+          return true;
+        }
+      } catch (e) {
+        LoggerHelper.write('microG renewal failed: ${e.runtimeType}');
+      }
+    }
+    if (_session != s) return false;
     _session = null;
     state.value = AuthState(AuthStatus.expired, session: s);
     return false;

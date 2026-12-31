@@ -36,7 +36,7 @@ class AnalyzeTopArtistsSection extends ConsumerWidget {
     // By path: a cached online song is in both lists.
     final songs = {
       for (final s in [...library.songs, ...onlineSongs])
-        if (AnalyzeSnapshot.artistOf(s.artist, known).toLowerCase() ==
+        if (AnalyzeSnapshot.artistOf(s.artist, known)?.toLowerCase() ==
             stat.name.toLowerCase())
           s.path: s,
     }.values.toList();
@@ -188,7 +188,7 @@ class _ArtistAvatar extends StatelessWidget {
               ),
             ),
             Text(
-              context.l10n.playsCount(stat.totalPlays),
+              formatListens(context, stat.listens),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,

@@ -6,6 +6,8 @@ import 'package:isar_community/isar.dart';
 import 'package:looper_player/core/services/storage/db_service.dart';
 import 'package:looper_player/features/connect/connect_playback_protocol.dart';
 import 'package:looper_player/features/connect/connect_runtime.dart';
+import 'package:looper_player/core/services/storage/local_json_store.dart';
+import 'package:looper_player/features/library/domain/play_history.dart';
 import 'package:looper_player/features/library/domain/song_full_plays.dart';
 import 'package:looper_player/features/library/presentation/providers/library/library_notifier.dart';
 import 'package:looper_player/features/online/data/account_data_sync.dart';
@@ -43,6 +45,16 @@ class PagedSongs {
   /// linked to stream them from.
   final int unplayable;
 
+  /// History only: what each of [items] is, in its group. A song can be in
+  /// several groups, so there can be more rows ([rowTotal]) than songs.
+  final List<HistoryRow> rows;
+  final int? rowTotal;
+  final HistoryGroupBy groupBy;
+  final HistoryWhen when;
+
+  bool get isFiltered =>
+      groupBy != HistoryGroupBy.day || when != HistoryWhen.any;
+
   const PagedSongs({
     required this.items,
     required this.total,
@@ -52,9 +64,13 @@ class PagedSongs {
     this.source = SongSource.all,
     this.deviceId,
     this.unplayable = 0,
+    this.rows = const [],
+    this.rowTotal,
+    this.groupBy = HistoryGroupBy.day,
+    this.when = HistoryWhen.any,
   });
 
-  int get pageCount => (total / PagedSongsNotifier.pageSize).ceil();
+  int get pageCount => ((rowTotal ?? total) / PagedSongsNotifier.pageSize).ceil();
 
   PagedSongs copyWith({List<Song>? items, int? total, bool? loadingMore}) =>
       PagedSongs(
@@ -66,6 +82,10 @@ class PagedSongs {
         source: source,
         deviceId: deviceId,
         unplayable: unplayable,
+        rows: rows,
+        rowTotal: rowTotal,
+        groupBy: groupBy,
+        when: when,
       );
 }
 
@@ -88,6 +108,9 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
   SongSource _source = SongSource.all;
   int _page = 0;
   String? _deviceId;
+  HistoryGroupBy _groupBy = HistoryGroupBy.day;
+  HistoryWhen _when = HistoryWhen.any;
+  static const _groupKey = 'history_group_v1';
 
   bool get _paged => kind != PagedQueryKind.downloads;
 
@@ -248,11 +271,11 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
   /// What was played together with [deviceId], as songs this phone can play:
   /// its own copy, the online song, or the other device's file while that
   /// is shared.
-  Future<({List<Song> songs, int unplayable})> _deviceSongs(
+  Future<({List<HistoryPlay> plays, int unplayable})> _devicePlays(
     String deviceId,
   ) async {
     final tracks = ConnectRuntime.instance.history.songsOf(deviceId);
-    if (tracks.isEmpty) return (songs: const <Song>[], unplayable: 0);
+    if (tracks.isEmpty) return (plays: const <HistoryPlay>[], unplayable: 0);
     final library = await ConnectLibraryIndex.of(
       await DbService.isar.songs.where().findAll(),
     );
@@ -269,14 +292,87 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
       return song;
     }
 
-    final songs = [
-      for (final track in tracks) library.find(track) ?? elsewhere(track),
+    final since = _when.since(DateTime.now());
+    final plays = <HistoryPlay>[];
+    var unplayable = 0;
+    for (final track in tracks) {
+      final at = ConnectRuntime.instance.history.playedAt(
+        deviceId,
+        track.trackKey,
+      );
+      if (since != null && (at == null || at.isBefore(since))) continue;
+      final song = library.find(track) ?? elsewhere(track);
+      if (song.path.startsWith('connect-missing://')) {
+        unplayable++;
+      } else {
+        plays.add((song: song, at: at));
+      }
+    }
+    return (plays: plays, unplayable: unplayable);
+  }
+
+  /// History with the current chip, filter and grouping, as rows.
+  Future<({List<HistoryRow> rows, int unplayable})> _historyRows({
+    String? search,
+  }) async {
+    final deviceId = _deviceId;
+    if (deviceId != null) {
+      final (:plays, :unplayable) = await _devicePlays(deviceId);
+      return (rows: groupHistory(plays, _groupBy), unplayable: unplayable);
+    }
+    final db = DbService.isar;
+    final since = _when.since(DateTime.now());
+    final events = await db.playEvents
+        .where()
+        .playedAtGreaterThan(since ?? DateTime(1970), include: true)
+        .findAll();
+    final songs = await db.songs
+        .filter()
+        .lastPlayedIsNotNull()
+        .or()
+        .playCountGreaterThan(0)
+        .findAll();
+    final term = search?.trim().toLowerCase() ?? '';
+    bool shown(HistoryPlay play) {
+      final (:song, :at) = play;
+      if (since != null && at!.isBefore(since)) return false;
+      if (_source == SongSource.onDevice && song.isRemote) return false;
+      if (_source == SongSource.youtube && !song.path.startsWith('yt:')) {
+        return false;
+      }
+      return song.title.toLowerCase().contains(term) ||
+          (song.artist?.toLowerCase().contains(term) ?? false);
+    }
+
+    final plays = [
+      for (final play in historyPlays(events, songs))
+        if (shown(play)) play,
+      // The account's history has an order but no dates.
+      if (since == null)
+        for (final song in await _onlineExtras()) (song: song, at: null),
     ];
-    final playable = [
-      for (final song in songs)
-        if (!song.path.startsWith('connect-missing://')) song,
-    ];
-    return (songs: playable, unplayable: songs.length - playable.length);
+    return (rows: groupHistory(plays, _groupBy), unplayable: 0);
+  }
+
+  Future<PagedSongs> _loadHistory() async {
+    final (:rows, :unplayable) = await _historyRows();
+    // A song can have a row on several days; the header counts songs.
+    final songs = {for (final r in rows) r.song.path: r.song}.values;
+    _page = _page.clamp(0, math.max(0, (rows.length - 1) ~/ pageSize));
+    final shown = rows.skip(_page * pageSize).take(pageSize).toList();
+    return PagedSongs(
+      items: [for (final r in shown) r.song],
+      rows: shown,
+      rowTotal: rows.length,
+      total: songs.length,
+      totalMs: songs.fold(0, (sum, s) => sum + (s.duration ?? 0)),
+      page: _page,
+      source: _source,
+      deviceId: _deviceId,
+      unplayable: unplayable,
+      groupBy: _groupBy,
+      when: _when,
+    );
   }
 
   void _onDeviceHistory() {
@@ -298,20 +394,7 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
     if (kind == PagedQueryKind.downloads) {
       _downloadDirs = (await DownloadFolders.all()).toList();
     }
-    final deviceId = _deviceId;
-    if (deviceId != null) {
-      final (:songs, :unplayable) = await _deviceSongs(deviceId);
-      _page = _page.clamp(0, math.max(0, (songs.length - 1) ~/ pageSize));
-      return PagedSongs(
-        items: songs.skip(_page * pageSize).take(pageSize).toList(),
-        total: songs.length,
-        totalMs: songs.fold(0, (sum, s) => sum + (s.duration ?? 0)),
-        page: _page,
-        source: _source,
-        deviceId: deviceId,
-        unplayable: unplayable,
-      );
-    }
+    if (kind == PagedQueryKind.history) return _loadHistory();
     final localTotal = await _filterQuery().count();
     final extra = await _onlineExtras();
     if (extra.isNotEmpty) {
@@ -391,6 +474,9 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
     });
     if (kind == PagedQueryKind.history) {
       ConnectRuntime.instance.history.addListener(_onDeviceHistory);
+      final saved = await LocalJsonStore.read(_groupKey);
+      _groupBy =
+          HistoryGroupBy.values.asNameMap()[saved] ?? HistoryGroupBy.day;
     }
 
     _sub = DbService.isar.songs.watchLazy().listen((_) {
@@ -444,11 +530,14 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
   Future<void> refresh() async {
     final loaded = state.value?.items.length ?? pageSize;
     final page = _page, source = _source, device = _deviceId;
+    final groupBy = _groupBy, when = _when;
     final next = await _load(limit: math.max(pageSize, loaded));
     // A newer page / filter change already replaced this result.
     if (_disposed ||
         page != _page ||
         source != _source ||
+        groupBy != _groupBy ||
+        when != _when ||
         device != _deviceId) {
       return;
     }
@@ -468,6 +557,21 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
     await refresh();
   }
 
+  Future<void> setGroupBy(HistoryGroupBy value) async {
+    if (value == _groupBy) return;
+    _groupBy = value;
+    _page = 0;
+    unawaited(LocalJsonStore.write(_groupKey, value.name));
+    await refresh();
+  }
+
+  Future<void> setWhen(HistoryWhen value) async {
+    if (value == _when) return;
+    _when = value;
+    _page = 0;
+    await refresh();
+  }
+
   /// Shows what was played together with a paired device.
   Future<void> setDevice(String deviceId) async {
     if (deviceId == _deviceId) return;
@@ -479,9 +583,11 @@ class PagedSongsNotifier extends AsyncNotifier<PagedSongs> {
 
   /// Every song of the current filter, for the play queue.
   Future<List<Song>> fetchAll({String? search}) async {
-    final deviceId = _deviceId;
-    // Search filters these itself, like the online extras.
-    if (deviceId != null) return (await _deviceSongs(deviceId)).songs;
+    if (kind == PagedQueryKind.history) {
+      // In the order shown. Search filters a device's songs itself.
+      final (:rows, unplayable: _) = await _historyRows(search: search);
+      return {for (final r in rows) r.song.path: r.song}.values.toList();
+    }
     if (kind == PagedQueryKind.favorites) {
       final extra = await _onlineExtras();
       if (extra.isNotEmpty) return _mergedFavorites(extra, search: search);

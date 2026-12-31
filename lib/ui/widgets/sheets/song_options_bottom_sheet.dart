@@ -2,6 +2,7 @@ import 'package:looper_player/core/services/player_full_screen.dart';
 import 'package:looper_player/core/services/haptics/haptic_snack_bar.dart';
 import 'package:looper_player/ui/android/player/expanded/visualizer_full_screen.dart';
 import 'package:looper_player/features/settings/domain/artwork_visualizer_style.dart';
+import 'package:looper_player/features/settings/domain/settings_visibility.dart';
 import 'package:looper_player/features/settings/presentation/widgets/artwork_visualizer_sheet.dart';
 import 'package:looper_player/ui/widgets/sheets/app_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/common/info_circle_button.dart';
@@ -12,6 +13,7 @@ import 'package:looper_player/core/motion/app_routes.dart';
 import 'package:looper_player/core/utils/responsive.dart';
 import 'package:looper_player/features/connect/connect_runtime.dart';
 import 'package:looper_player/features/connect/connect_song_link.dart';
+import 'package:looper_player/features/connect/presentation/connect_device_picker.dart';
 import 'package:looper_player/features/online/data/not_interested_store.dart';
 import 'package:looper_player/features/online/data/taste_profile_engine.dart'
     show SongFeedback;
@@ -78,6 +80,7 @@ void showSongOptionsBottomSheet({
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,
+    routeSettings: const RouteSettings(name: SheetBackdrop.holdStill),
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black54,
     isScrollControlled: true,
@@ -1019,6 +1022,25 @@ class _PlayerSongOptionsSheet extends _SongOptionsSheetContent {
           () => _sendToChat(context, parentContext, song),
         ),
       if (showPlayerStyleOption) ...[
+        // Upright Classic has no Connect button on the player itself.
+        if (ref.read(settingsProvider).isClassicPlayer())
+          _rowTile(
+            ConnectNewsDot(
+              child: Icon(
+                LucideIcons.radio,
+                size: 18,
+                color: ConnectRuntime.instance.hasLiveSession
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.white,
+              ),
+            ),
+            'Looper Connect',
+            () {
+              AppHaptics.light();
+              Navigator.pop(context);
+              showConnectDevicePicker(parentContext);
+            },
+          ),
         _rowTile(
           const Icon(LucideIcons.layoutTemplate, size: 18, color: Colors.white),
           l10n.playerStyle,

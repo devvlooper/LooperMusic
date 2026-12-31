@@ -2,11 +2,14 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show lerpDouble;
 
+import 'package:looper_player/core/services/support_payments.dart';
+import 'package:looper_player/core/services/support_prompt.dart';
 import 'package:looper_player/core/motion/app_routes.dart';
 import 'package:looper_player/core/motion/looper_scroll_physics.dart';
 import 'package:looper_player/core/motion/pause_when_offscreen.dart';
 import 'package:looper_player/core/utils/motion.dart';
 import 'package:flutter/material.dart';
+import 'package:looper_player/core/utils/logger_helper.dart';
 import 'package:looper_player/ui/widgets/common/optimized_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -129,10 +132,51 @@ class OpenSourceLicensesTile extends ConsumerWidget {
               builder: (context) => LicensePage(
                 applicationName: 'Looper Music',
                 applicationVersion: versionAsync.value,
+                applicationLegalese:
+                    '© 2026 LooperMusic Contributors · GPL-3.0',
               ),
             ),
           ),
         );
+      },
+    );
+  }
+}
+
+/// The app's own license, next to those of the libraries it uses.
+class AppLicenseTile extends StatelessWidget {
+  const AppLicenseTile({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return ListTile(
+      leading: const Icon(LucideIcons.shieldCheck),
+      title: Text(
+        l10n.appLicenseTitle,
+        style: AppFonts.settingsStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      subtitle: settingsDesc(
+        context,
+        Text(
+          l10n.appLicenseDesc,
+          style: AppFonts.settingsStyle(color: Colors.white54, fontSize: 12),
+        ),
+      ),
+      trailing: Icon(LucideIcons.chevronRight, color: Colors.white, size: 18),
+      onTap: () async {
+        AppHaptics.light();
+        try {
+          await launchUrl(
+            Uri.parse(AppLinks.githubRepo),
+            mode: LaunchMode.externalApplication,
+          );
+        } catch (error, stack) {
+          LoggerHelper.write('Could not open the source code', error, stack);
+        }
       },
     );
   }
@@ -697,7 +741,8 @@ class AboutHeroCard extends ConsumerWidget {
           const SizedBox(width: AppSpacing.s3),
           Text(
             'Looper Music',
-            style: TextStyle(fontFamily: AppFonts.activeFontFamily, 
+            style: TextStyle(
+              fontFamily: AppFonts.activeFontFamily,
               fontSize: 16,
               height: 13 / 16,
               fontWeight: FontWeight.w700,
@@ -1394,7 +1439,7 @@ class AboutKofiCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AboutActionCard(
+    final card = AboutActionCard(
       label: 'Support on Ko-fi',
       icon: Container(
         width: 36,
@@ -1410,6 +1455,17 @@ class AboutKofiCard extends StatelessWidget {
         ),
       ),
       onTap: () => _openUrl(AppLinks.koFi),
+    );
+    // Switched off with the others in media/support.json.
+    return FutureBuilder(
+      future: SupportPrompt.config(allowInternet: false),
+      builder: (context, config) =>
+          SupportPayments.ways(
+            country: null,
+            switches: config.data?['payments'],
+          ).contains(SupportWay.kofi)
+          ? card
+          : const SizedBox.shrink(),
     );
   }
 }

@@ -38,6 +38,7 @@ class MicrogAuth(private val activity: Activity) {
         // GmsCore builds that can hold Google accounts for other apps.
         private val GMS_PACKAGES = listOf(
             "app.revanced.android.gms",
+            "app.morphe.android.gms", // Morphe MicroG 8.0 and later
             "com.google.android.gms",
             "com.mgoogle.android.gms",
         )
@@ -77,6 +78,7 @@ class MicrogAuth(private val activity: Activity) {
                 call.argument<String>("name")!!,
                 call.argument<String>("type")!!,
                 call.argument<String>("scope")!!,
+                call.argument<Boolean>("silent") == true,
                 result,
             )
             "webCookies" -> {
@@ -104,24 +106,28 @@ class MicrogAuth(private val activity: Activity) {
         }
     }
 
-    /** {variant, package, accountType}; variant is revanced, microg, vanced, playServices or none. */
-    private fun detect(): Map<String, String?> {
+    /**
+     * {providers, playServices}. Each provider is {package, name, version,
+     * accountType}; accountType is absent when it registers no authenticator.
+     */
+    private fun detect(): Map<String, Any> {
         var playServices = false
+        val providers = mutableListOf<Map<String, String?>>()
         for (pkg in GMS_PACKAGES) {
             if (!installed(pkg)) continue
             if (pkg == "com.google.android.gms" && !isMicrog(pkg)) {
                 playServices = true // real Play Services never issues YouTube tokens to us
                 continue
             }
-            val type = am.authenticatorTypes.firstOrNull { it.packageName == pkg }?.type ?: continue
-            val variant = when (pkg) {
-                "app.revanced.android.gms" -> "revanced"
-                "com.mgoogle.android.gms" -> "vanced"
-                else -> "microg"
-            }
-            return mapOf("variant" to variant, "package" to pkg, "accountType" to type)
+            val info = activity.packageManager.getPackageInfo(pkg, 0)
+            providers += mapOf(
+                "package" to pkg,
+                "name" to info.applicationInfo?.loadLabel(activity.packageManager)?.toString(),
+                "version" to info.versionName,
+                "accountType" to am.authenticatorTypes.firstOrNull { it.packageName == pkg }?.type,
+            )
         }
-        return mapOf("variant" to if (playServices) "playServices" else "none")
+        return mapOf("providers" to providers, "playServices" to playServices)
     }
 
     private fun installed(pkg: String) = try {
@@ -166,7 +172,13 @@ class MicrogAuth(private val activity: Activity) {
     }
 
     /** {token} or {error}. For a weblogin: scope the token is a sign-in URL. */
-    private fun token(name: String, type: String, scope: String, result: MethodChannel.Result) {
+    private fun token(
+        name: String,
+        type: String,
+        scope: String,
+        silent: Boolean,
+        result: MethodChannel.Result,
+    ) {
         val account = Account(name, type)
         val options = Bundle().apply {
             putString("overridePackage", YTM_PACKAGE)
@@ -182,6 +194,7 @@ class MicrogAuth(private val activity: Activity) {
             val reply = try {
                 val bundle = future.result
                 val token = bundle.getString(AccountManager.KEY_AUTHTOKEN)
+                // A silent request that needs approval carries an intent, no token.
                 if (token != null) mapOf("token" to token) else mapOf("error" to "no token")
             } catch (e: Exception) {
                 mapOf("error" to (e.message ?: e.javaClass.simpleName))
@@ -190,8 +203,19 @@ class MicrogAuth(private val activity: Activity) {
                 result.success(reply)
             }
         }
-        // With an activity, AccountManager runs GmsCore's approval dialogs itself.
-        am.getAuthToken(account, scope, options, activity, callback, main)
+        try {
+            if (silent) {
+                // Background renewal: never opens a dialog or posts a notification.
+                am.getAuthToken(account, scope, options, false, callback, main)
+            } else {
+                // With an activity, AccountManager runs GmsCore's approval dialogs itself.
+                am.getAuthToken(account, scope, options, activity, callback, main)
+            }
+        } catch (e: Exception) {
+            if (replied.compareAndSet(false, true)) {
+                result.success(mapOf("error" to (e.message ?: e.javaClass.simpleName)))
+            }
+        }
     }
 
     private fun key(): SecretKey {

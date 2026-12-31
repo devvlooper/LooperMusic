@@ -43,8 +43,15 @@ import 'package:looper_player/ui/widgets/sheets/add_to_playlist_sheet.dart';
 import 'package:looper_player/core/services/haptics/app_haptics.dart';
 
 import 'package:looper_player/core/theme/app_tokens.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
 export 'song_tile.dart';
 part 'sort_bottom_sheet.dart';
+
+/// A run of [length] rows under a title that stays on top while they scroll.
+typedef SongSection = ({String title, String detail, int length});
+
+/// When a row's song was played, and how often.
+typedef SongPlayed = ({String? at, int plays});
 
 class SongsList extends ConsumerStatefulWidget {
   final List<Song> songs;
@@ -81,6 +88,13 @@ class SongsList extends ConsumerStatefulWidget {
   /// counts [totalCount] instead of the rows shown.
   final Widget? footer;
 
+  /// Titles over the rows, in order; their lengths add up to [songs]. A song
+  /// may then be listed in more than one.
+  final List<SongSection>? sections;
+
+  /// What the row at an index says about its plays, one per song.
+  final List<SongPlayed>? played;
+
   const SongsList({
     super.key,
     required this.songs,
@@ -97,6 +111,8 @@ class SongsList extends ConsumerStatefulWidget {
     this.onRefresh,
     this.resolveQueue,
     this.footer,
+    this.sections,
+    this.played,
   });
 
   @override
@@ -162,8 +178,11 @@ class _SongsListState extends ConsumerState<SongsList> {
     }
   }
 
-  List<Song> get _selectedSongs =>
-      widget.songs.where((s) => _selectedPaths.contains(s.path)).toList();
+  // By path: a song in two sections is still one song.
+  List<Song> get _selectedSongs => {
+    for (final s in widget.songs)
+      if (_selectedPaths.contains(s.path)) s.path: s,
+  }.values.toList();
 
   void _enterSelection(Song song) {
     setState(() => _selectedPaths.add(song.path));
@@ -366,7 +385,9 @@ class _SongsListState extends ConsumerState<SongsList> {
       itemCount: _rowCount,
       labelBuilder: _scrollLabelBuilder(),
       padding: const EdgeInsets.fromLTRB(0, AppSpacing.s8, 0, 180),
-      child: _buildSingleColumnListView(l10n, _scrollController),
+      child: widget.sections == null
+          ? _buildSingleColumnListView(l10n, _scrollController)
+          : _buildSectionedList(l10n),
     );
   }
 
@@ -418,6 +439,78 @@ class _SongsListState extends ConsumerState<SongsList> {
     );
   }
 
+  Widget _buildSectionedList(AppLocalizations l10n) {
+    final surface = Theme.of(context).colorScheme.surface;
+    var first = 0;
+    final slivers = <Widget>[];
+    for (final section in widget.sections!) {
+      final start = first;
+      first += section.length;
+      slivers.add(
+        SliverMainAxisGroup(
+          slivers: [
+            PinnedHeaderSliver(
+              child: ColoredBox(
+                color: surface,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.s20,
+                    AppSpacing.s12,
+                    AppSpacing.s20,
+                    AppSpacing.s8,
+                  ),
+                  child: Row(
+                    spacing: AppSpacing.s12,
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            section.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppFonts.jostStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        section.detail,
+                        style: AppFonts.jostStyle(
+                          color: Colors.white54,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            SliverPrototypeExtentList.builder(
+              prototypeItem: _buildPrototypeRow(l10n),
+              itemCount: section.length,
+              itemBuilder: (context, i) => _buildRow(start + i, l10n),
+            ),
+          ],
+        ),
+      );
+    }
+    return CustomScrollView(
+      controller: _scrollController,
+      physics:
+          widget.physics ??
+          const AlwaysScrollableScrollPhysics(parent: LooperScrollPhysics()),
+      slivers: [
+        ...slivers,
+        if (_hasFooter) SliverToBoxAdapter(child: widget.footer),
+        const SliverPadding(padding: EdgeInsets.only(bottom: 180)),
+      ],
+    );
+  }
+
   /// One real, inert row for a list's `prototypeItem` to measure.
   Widget _buildPrototypeRow(AppLocalizations l10n) => SongTile(
     showAlbum: true,
@@ -443,6 +536,7 @@ class _SongsListState extends ConsumerState<SongsList> {
       return AppSkeleton(child: SongRowSkeleton(index: index));
     }
     final song = widget.songs[index];
+    final played = widget.played?[index];
     final tile = WaveItem(
       key: ValueKey(song.path),
       child: SongTile(
@@ -456,6 +550,8 @@ class _SongsListState extends ConsumerState<SongsList> {
         selected: _selectedPaths.contains(song.path),
         onToggleSelect: () => _toggleSelected(song),
         onEnterSelection: widget.loading ? null : () => _enterSelection(song),
+        playedAt: played?.at,
+        plays: played?.plays ?? 1,
         resolveQueue:
             widget.resolveQueue ??
             (widget.loading
@@ -469,6 +565,10 @@ class _SongsListState extends ConsumerState<SongsList> {
       child: tile,
     );
   }
+
+  /// Section titles stay at the top edge, where the fade would hide them.
+  Widget _edge(Widget list) =>
+      widget.sections == null ? TabHeaderFade(child: list) : list;
 
   /// Desktop only: the same rows laid out two across. 64 is the height of
   /// a two-line SongTile.
@@ -493,8 +593,8 @@ class _SongsListState extends ConsumerState<SongsList> {
           )
         else
           Expanded(
-            child: TabHeaderFade(
-              child: AppRefreshIndicator(
+            child: _edge(
+              AppRefreshIndicator(
                 onRefresh:
                     widget.onRefresh ??
                     () => ref

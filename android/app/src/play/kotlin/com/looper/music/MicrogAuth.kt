@@ -13,7 +13,7 @@ class MicrogAuth(activity: Activity) {
     }
 
     fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method == "detect") result.success(mapOf("variant" to "none")) else result.notImplemented()
+        if (call.method == "detect") result.success(mapOf("providers" to emptyList<Any>())) else result.notImplemented()
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean = false

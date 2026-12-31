@@ -2,16 +2,47 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-/// Which GmsCore build is installed (Android only).
-class MicrogInfo {
-  const MicrogInfo(this.variant, {this.accountType});
+/// One installed GmsCore build (Android only).
+class MicrogProvider {
+  const MicrogProvider(
+    this.package, {
+    required this.name,
+    this.version,
+    this.accountType,
+  });
 
-  /// `revanced`, `microg`, `vanced`, `playServices` or `none`.
-  final String variant;
+  final String package;
+  final String name;
+  final String? version;
+
+  /// Null when the app registers no account authenticator.
   final String? accountType;
 
   /// A GmsCore that can hand Looper a YouTube token.
   bool get usable => accountType != null;
+}
+
+/// The GmsCore builds found, in the order Looper prefers them.
+class MicrogInfo {
+  const MicrogInfo([this.providers = const [], this.playServices = false]);
+
+  factory MicrogInfo.fromMap(Map<Object?, Object?>? map) => MicrogInfo([
+    for (final p in (map?['providers'] as List?) ?? const [])
+      if (p case {'package': final String package})
+        MicrogProvider(
+          package,
+          name: p['name'] as String? ?? package,
+          version: p['version'] as String?,
+          accountType: p['accountType'] as String?,
+        ),
+  ], map?['playServices'] == true);
+
+  final List<MicrogProvider> providers;
+
+  /// Google's own Play Services, which cannot sign Looper in.
+  final bool playServices;
+
+  Iterable<MicrogProvider> get usable => providers.where((p) => p.usable);
 }
 
 /// The `com.looper.music/microg` channel (MicrogAuth.kt). Never logs
@@ -27,17 +58,13 @@ abstract final class MicrogPlatform {
       'weblogin:service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F';
 
   static Future<MicrogInfo> detect() async {
-    if (!Platform.isAndroid) return const MicrogInfo('none');
+    if (!Platform.isAndroid) return const MicrogInfo();
     try {
-      final r = await _channel.invokeMapMethod<String, String?>('detect');
-      return MicrogInfo(
-        r?['variant'] ?? 'none',
-        accountType: r?['accountType'],
-      );
+      return MicrogInfo.fromMap(await _channel.invokeMapMethod('detect'));
     } on PlatformException {
-      return const MicrogInfo('none');
+      return const MicrogInfo();
     } on MissingPluginException {
-      return const MicrogInfo('none');
+      return const MicrogInfo();
     }
   }
 
@@ -46,12 +73,17 @@ abstract final class MicrogPlatform {
       _channel.invokeMethod<String>('chooseAccount', {'type': type});
 
   /// A web sign-in link for the account. GmsCore may first show its own
-  /// approval dialogs.
-  static Future<String> webloginUrl(String name, String type) async {
+  /// approval dialogs, unless [silent], which fails instead.
+  static Future<String> webloginUrl(
+    String name,
+    String type, {
+    bool silent = false,
+  }) async {
     final r = await _channel.invokeMapMethod<String, Object?>('token', {
       'name': name,
       'type': type,
       'scope': _weblogin,
+      'silent': silent,
     });
     final url = r?['token'];
     if (url is String && url.startsWith('https://')) return url;

@@ -588,6 +588,16 @@ class _ConnectSettingsSectionState
                 if (Platform.isAndroid)
                   ..._group(l10n.connectChat, [
                     ValueListenableBuilder(
+                      valueListenable: ConnectChatNotification.online,
+                      builder: (context, on, _) => SettingsSwitchTile(
+                        title: Text(context.l10n.connectChatOnline),
+                        subtitle: Text(context.l10n.connectChatOnlineHint),
+                        value: on,
+                        onChanged: (value) =>
+                            unawaited(ConnectChatNotification.setOnline(value)),
+                      ),
+                    ),
+                    ValueListenableBuilder(
                       valueListenable: ConnectChatNotification.enabled,
                       builder: (context, on, _) => SettingsSwitchTile(
                         title: Text(context.l10n.connectChatNotify),
@@ -736,13 +746,54 @@ class _ConnectSettingsSectionState
               ),
             ),
           ),
-        for (final (i, device) in _trusted.indexed) ...[
-          if (i > 0) const _Hairline(),
-          _deviceRow(device),
-        ],
+        ..._deviceRows(),
       ],
     ),
   );
+
+  /// Live devices on top, then those only online, then the rest.
+  List<Widget> _deviceRows() {
+    final online = {
+      for (final t in _runtime.availableTargets)
+        if (t.isConnected) t.device.deviceId,
+    };
+    bool live(TrustedDevice d) =>
+        online.contains(d.deviceId) && _runtime.isLive(d.deviceId);
+    final groups = [
+      (context.l10n.connectLive, _trusted.where(live).toList()),
+      (
+        context.l10n.connectOnline,
+        _trusted.where((d) => online.contains(d.deviceId) && !live(d)).toList(),
+      ),
+      (null, _trusted.where((d) => !online.contains(d.deviceId)).toList()),
+    ];
+    final rows = <Widget>[];
+    for (final (title, devices) in groups) {
+      if (devices.isEmpty) continue;
+      if (rows.isNotEmpty) rows.add(const _Hairline());
+      if (title != null) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.s20,
+              AppSpacing.s14,
+              AppSpacing.s20,
+              0,
+            ),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text('$title · ${devices.length}', style: _subtitle),
+            ),
+          ),
+        );
+      }
+      for (final (i, device) in devices.indexed) {
+        if (i > 0) rows.add(const _Hairline());
+        rows.add(_deviceRow(device));
+      }
+    }
+    return rows;
+  }
 
   Widget _deviceRow(TrustedDevice device) {
     final target =
@@ -783,10 +834,16 @@ class _ConnectSettingsSectionState
           subtitle: Text(status),
           trailing: !connected
               ? ConnectReconnectButton(device: device)
-              : _ModePill(
-                  mode == null
-                      ? context.l10n.connectConnect
-                      : connectModeLabel(mode),
+              : mode != null
+              ? _ModePill(connectModeLabel(mode))
+              : _runtime.requests.isInviting(device.deviceId)
+              ? _ModePill(context.l10n.connectInviting(name))
+              : ConnectButton(
+                  label: context.l10n.connectInviteButton,
+                  height: 36,
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(_run(() => _runtime.invite(target))),
                 ),
         ),
         if (!connected) ConnectReconnectFailed(device: device),
@@ -804,7 +861,7 @@ class _ConnectSettingsSectionState
           subtitle: Text(
             _runtime.direct.hasPendingInvite
                 ? 'Invite sent. Waiting for the other phone; keep Looper open.'
-                : 'Phone to phone with someone far away. No server or account.',
+                : context.l10n.connectInternetHint,
           ),
           trailing: const Icon(LucideIcons.chevronRight, size: 18),
           onTap: () => Navigator.of(
@@ -812,6 +869,23 @@ class _ConnectSettingsSectionState
           ).push(drillRoute<void>(const ConnectDirectScreen())),
         ),
         const _Hairline(),
+        if (_runtime.direct.meeting.isAvailable) ...[
+          ValueListenableBuilder(
+            valueListenable: _runtime.direct.meeting.enabled,
+            builder: (context, on, _) {
+              void set(bool value) =>
+                  unawaited(_runtime.direct.meeting.setEnabled(value));
+              return ListTile(
+                leading: const ConnectDeviceBadge(icon: LucideIcons.compass),
+                title: Text(context.l10n.connectMeetOnline),
+                subtitle: Text(context.l10n.connectMeetOnlineHint),
+                trailing: SettingsSwitch(value: on, onChanged: set),
+                onTap: () => set(!on),
+              );
+            },
+          ),
+          const _Hairline(),
+        ],
         Padding(
           padding: const EdgeInsets.all(AppSpacing.s20),
           child: Column(

@@ -10,6 +10,7 @@ import '../../widgets/premium_section.dart';
 import 'package:looper_player/core/services/haptics/app_haptics.dart';
 
 import 'package:looper_player/core/theme/app_tokens.dart';
+import 'package:looper_player/ui/widgets/sheets/sheet_backdrop.dart';
 
 /// Shuffle / repeat / next up / lyrics as four equal icon-only tiles styled
 /// like the prev / play / next transport row: pill-rounded outer ends, 12dp
@@ -116,6 +117,7 @@ class SegmentedUtilityRow extends ConsumerWidget {
               showModalBottomSheet(
                 context: context,
                 useRootNavigator: true,
+                routeSettings: const RouteSettings(name: SheetBackdrop.holdStill),
                 isScrollControlled: true,
                 backgroundColor: Colors.transparent,
                 builder: (context) => const QueueBottomSheet(),

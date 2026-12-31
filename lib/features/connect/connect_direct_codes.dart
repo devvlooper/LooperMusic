@@ -9,17 +9,21 @@ import 'package:crypto/crypto.dart' as crypto;
 /// `looper://connect/r?...`, longer in version 3) and are found inside a whole pasted
 /// message. Shared in a chat they are web links ([webLink]), which chat apps
 /// make tappable.
+/// `looper-player.web.app` is the site's first address: invites sent by older
+/// builds use it, so it stays readable.
 final _codePattern = RegExp(
-  r'(?:looper://connect/|https://looper-player\.web\.app/)'
+  r'(?:looper://connect/|https://looper-?player\.web\.app/)'
   r'(?:(join|reply)\?d=|([jr])[?#])([A-Za-z0-9_-]{16,12000})',
 );
+
+const invitePageHost = 'looperplayer.web.app';
 
 /// [link] as a web link Android opens in Looper (AndroidManifest.xml, and
 /// assetlinks.json on the site). The code follows a #, so a browser that opens
 /// it instead never sends it to the site.
 String webLink(String link) => link.replaceFirstMapped(
   RegExp(r'^looper://connect/([jr])\?'),
-  (m) => 'https://looper-player.web.app/${m[1]}#',
+  (m) => 'https://$invitePageHost/${m[1]}#',
 );
 
 /// First byte of every code; raise it when the layout below changes.
@@ -102,7 +106,9 @@ class _Reader {
   _Reader(this._bytes, {bool short = false}) {
     final version = byte();
     compact = short || version == _codeVersion;
-    if (short ? version != _shortCodeVersion : !compact && version != _oldCodeVersion) {
+    if (short
+        ? version != _shortCodeVersion
+        : !compact && version != _oldCodeVersion) {
       throw const FormatException('Code version');
     }
   }
@@ -388,7 +394,10 @@ String _readSdp(_Reader r) {
     if (raw.length > 32 * 1024) throw const FormatException('SDP size');
     text = utf8.decode(raw);
   }
-  final sdp = text.replaceFirst('a=fingerprint:sha-256 #', 'a=fingerprint:sha-256 $hash');
+  final sdp = text.replaceFirst(
+    'a=fingerprint:sha-256 #',
+    'a=fingerprint:sha-256 $hash',
+  );
   if (!_fingerprint.hasMatch(sdp)) throw const FormatException('SDP');
   return sdp;
 }
@@ -525,6 +534,7 @@ class ConnectDirectInvite {
         );
       });
 }
+
 /// An invite in about 80 letters: the inviting phone's addresses and the
 /// one-time secret. The joining phone fetches the rest from that phone, so it
 /// only works when that phone can be reached; otherwise the whole

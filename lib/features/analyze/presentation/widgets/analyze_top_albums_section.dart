@@ -34,7 +34,7 @@ class AnalyzeTopAlbumsSection extends ConsumerWidget {
     // By path: a cached online song is in both lists.
     final songs = {
       for (final s in [...ref.read(libraryProvider).songs, ...onlineSongs])
-        if (s.album?.trim().toLowerCase() == stat.name.toLowerCase()) s.path: s,
+        if (stat.contains(s)) s.path: s,
     }.values.toList();
     ref
         .read(appNavigationProvider.notifier)
@@ -158,7 +158,7 @@ class _AlbumCard extends StatelessWidget {
                   Icon(Icons.play_arrow_rounded, color: accent, size: 14),
                   const SizedBox(width: AppSpacing.s2),
                   Text(
-                    context.l10n.playsCount(stat.totalPlays),
+                    formatListens(context, stat.listens),
                     style: AppFonts.jostStyle(
                       color: accent,
                       fontSize: 11.5,

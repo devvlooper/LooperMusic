@@ -1,3 +1,4 @@
+import 'package:looper_player/ui/widgets/common/top_bar_blur.dart';
 import 'dart:async';
 import 'package:looper_player/features/settings/presentation/screens/account_view.dart'
     show headerProfilePhoto;
@@ -5,6 +6,7 @@ import 'package:looper_player/core/providers/navigation_provider.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +20,7 @@ import 'package:looper_player/core/utils/motion.dart';
 import 'package:looper_player/features/library/domain/models/models.dart';
 import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:looper_player/ui/widgets/common/optimized_image.dart';
+import 'package:looper_player/ui/widgets/common/player_cover.dart';
 
 import 'package:looper_player/ui/widgets/common/home_design_kit.dart';
 
@@ -278,6 +281,7 @@ class _HomeHeroState extends State<HomeHero> with WidgetsBindingObserver {
           child: _CoverBackground(
             key: ValueKey(_weeklyCover().path),
             imagePath: _weeklyCover().artPath,
+            songPath: _weeklyCover().path,
           ),
         ),
       if (_hasSurprise)
@@ -291,6 +295,7 @@ class _HomeHeroState extends State<HomeHero> with WidgetsBindingObserver {
           child: _CoverBackground(
             key: ValueKey(_surprise!.path),
             imagePath: _surprise!.artPath,
+            songPath: _surprise!.path,
           ),
         ),
     ];
@@ -681,69 +686,7 @@ class HomeTopBar extends ConsumerWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              IgnorePointer(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Single BackdropFilter pass with quantized sigma so scrolling
-                    // doesn't resize the blur kernel on every pixel; the
-                    // gradient scrim below handles the smooth visual fade.
-                    if (blur && t > 0)
-                      ClipRect(
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(
-                            sigmaX: baseSigma * ((t * 4).ceil() / 4),
-                            sigmaY: baseSigma * ((t * 4).ceil() / 4),
-                          ),
-                          child: const SizedBox.expand(),
-                        ),
-                      ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        // Over the hero, the soft shade that keeps the
-                        // buttons readable; scrolled, the Frosted Music
-                        // Bar's light white frost over the blur.
-                        gradient: blur
-                            ? LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0, 0.7, 1],
-                                colors: [
-                                  Color.lerp(AppColors.black35, _frostTint, t)!,
-                                  Color.lerp(
-                                    const Color(0x1A000000),
-                                    _frostTint,
-                                    t,
-                                  )!,
-                                  AppColors.whiteClear,
-                                ],
-                              )
-                            // No blur to hide the page behind the buttons:
-                            // near-solid black at the status bar, holding
-                            // dark past the buttons before it fades.
-                            : LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0, 0.6, 1],
-                                colors: [
-                                  Color.lerp(
-                                    AppColors.black35,
-                                    const Color(0xF2000000),
-                                    t,
-                                  )!,
-                                  Color.lerp(
-                                    const Color(0x26000000),
-                                    const Color(0xB3000000),
-                                    t,
-                                  )!,
-                                  const Color(0x00000000),
-                                ],
-                              ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              TopBarBlur(blur: blur, t: t, sigma: baseSigma),
               Positioned(top: rowTop, left: 21, right: 22, child: row!),
             ],
           ),
@@ -751,10 +694,6 @@ class HomeTopBar extends ConsumerWidget {
       },
     );
   }
-
-  // The Frosted Music Bar's frost (PremiumMusicBarState.frostBarColor):
-  // an even, light tint over the single BackdropFilter pass.
-  static const _frostTint = AppColors.white5;
 }
 
 class _HeaderRow extends ConsumerWidget {
@@ -943,16 +882,44 @@ class _PlayPill extends StatelessWidget {
 
 /// One song's cover, sharp, its lower part fading out (Surprise Me!).
 class _CoverBackground extends StatelessWidget {
-  const _CoverBackground({super.key, this.imagePath, this.imageUrl});
+  const _CoverBackground({
+    super.key,
+    this.imagePath,
+    this.imageUrl,
+    this.songPath = '',
+  });
 
   final String? imagePath;
   final String? imageUrl;
+
+  /// The song the cover belongs to: finds a video's largest frame.
+  final String songPath;
+
+  /// The bigger copy, drawn over the small one once it has loaded. Nothing
+  /// is drawn while it loads or when none can be had (offline, 404).
+  static Widget _large(List<String> urls, double side, int pixels) =>
+      urls.isEmpty
+      ? const SizedBox.shrink()
+      : CachedNetworkImage(
+          imageUrl: urls.first,
+          cacheKey: artCacheKey(urls.first),
+          cacheManager: artCacheManager,
+          width: side,
+          height: side,
+          fit: BoxFit.cover,
+          memCacheHeight: pixels,
+          // A video's largest frame is 720 px tall: enlarge it cleanly.
+          filterQuality: FilterQuality.high,
+          placeholder: (_, _) => const SizedBox.shrink(),
+          errorWidget: (_, _, _) => _large(urls.sublist(1), side, pixels),
+        );
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
         final side = c.maxWidth * 442 / 402;
+        final pixels = (side * MediaQuery.devicePixelRatioOf(context)).round();
         return ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (r) => const LinearGradient(
@@ -967,12 +934,26 @@ class _CoverBackground extends StatelessWidget {
             maxHeight: side,
             child: Transform.translate(
               offset: const Offset(0, -6),
-              child: OptimizedImage(
-                imagePath: imagePath,
-                imageUrl: imageUrl,
-                width: side,
-                height: side,
-                fit: BoxFit.cover,
+              // Online covers are 544 px thumbnails, soft stretched over the
+              // ~1200 px this fills; the large copy goes on top.
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  OptimizedImage(
+                    imagePath: imagePath,
+                    imageUrl: imageUrl,
+                    width: side,
+                    height: side,
+                    fit: BoxFit.cover,
+                  ),
+                  _large(
+                    PlayerCover.largeUrls(songPath, imageUrl ?? imagePath),
+                    side,
+                    pixels,
+                  ),
+                  // With the page fade, the middle comes out 20% dark.
+                  const ColoredBox(color: Color(0x1D000000)),
+                ],
               ),
             ),
           ),
@@ -1040,8 +1021,8 @@ class _MixBackground extends StatelessWidget {
                         width: tile,
                         height: tile,
                         borderRadius: BorderRadius.circular(AppRadius.xs),
-                        cacheWidth: 180,
-                        cacheHeight: 180,
+                        // No cache size: a fixed 180 px was soft on 3x
+                        // screens (243 px) and squashed wide covers.
                       ),
                     ),
                 ],
@@ -1051,13 +1032,14 @@ class _MixBackground extends StatelessWidget {
         ),
         // The design keeps the wall in the background: dimmed, with a grey
         // wash at the top.
-        const ColoredBox(color: Color(0x66000000)),
+        // With the page fade, the middle comes out 44% dark.
+        const ColoredBox(color: Color(0x25000000)),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x99272727), Color(0x00272727)],
+              colors: [Color(0x80272727), Color(0x00272727)],
             ),
           ),
         ),

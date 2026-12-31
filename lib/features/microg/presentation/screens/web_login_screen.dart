@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:looper_player/core/theme/app_fonts.dart';
 import 'package:looper_player/features/microg/domain/auth_session.dart';
 import 'package:looper_player/features/microg/data/microg_platform.dart';
+import 'package:looper_player/features/microg/data/microg_renewal.dart';
 import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -15,12 +16,18 @@ import 'package:looper_player/core/theme/app_tokens.dart';
 /// request. With [startUrl] (a microG web sign-in link) Google signs the
 /// WebView in without a password. Pops with an [AuthSession], or null.
 class WebLoginScreen extends StatefulWidget {
-  const WebLoginScreen({super.key, this.startUrl, this.microgAccount});
+  const WebLoginScreen({
+    super.key,
+    this.startUrl,
+    this.microgAccount,
+    this.microgPackage,
+  });
 
   final String? startUrl;
 
   /// The GmsCore account behind [startUrl], kept on the session.
   final String? microgAccount;
+  final String? microgPackage;
 
   @override
   State<WebLoginScreen> createState() => _WebLoginScreenState();
@@ -58,10 +65,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     } catch (_) {}
     final web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(
-        'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-      )
+      ..setUserAgent(MicrogRenewal.userAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: _check,
@@ -95,6 +99,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       final session = AuthSession.fromCookieHeader(
         header ?? '',
         microgAccount: widget.microgAccount,
+        microgPackage: widget.microgPackage,
       );
       if (session == null || _done || !mounted) return;
       _done = true;

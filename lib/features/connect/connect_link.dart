@@ -18,6 +18,7 @@ import 'connect_peer.dart';
 import 'connect_requests.dart';
 import 'presentation/connect_chat_sheet.dart';
 import 'presentation/connect_direct_screen.dart';
+import 'presentation/connect_how_sheet.dart';
 import 'presentation/connect_ipv6_sheet.dart';
 import 'presentation/connect_pair_screen.dart';
 import 'connect_runtime.dart';
@@ -186,6 +187,7 @@ class ConnectLinkHandler with WidgetsBindingObserver {
   static void start(GlobalKey<NavigatorState> navigator) {
     _navigator = navigator;
     ConnectPlayHere.start();
+    ConnectHelperPrompt.start();
     ConnectLanCache.instance.onSaved = (name) =>
         ConnectPill.show('Received “$name”', icon: Icons.download_done_rounded);
     // Nobody is looking: don't leave a stale message for later.
@@ -395,9 +397,7 @@ class ConnectLinkHandler with WidgetsBindingObserver {
         WidgetsBinding.instance.scheduleFrame();
         return;
       }
-      unawaited(
-        navigator.push(drillRoute<void>(screen)),
-      );
+      unawaited(navigator.push(drillRoute<void>(screen)));
     }
 
     push();

@@ -19,6 +19,7 @@ ANDROID_DIST_DIR="$OUTPUT_DIR/android"
 
 BUILD_FLAG=false
 CLEAN_FLAG=false
+CHANGELOG_FILE=""
 OVERRIDE_APP_NAME="${APP_NAME:-}"
 
 # ABIs produced by `flutter build apk --split-per-abi`; narrow them with e.g. ANDROID_ABIS="arm64-v8a".
@@ -34,6 +35,7 @@ Usage: ./release.sh [android] [OPTIONS]
 
 Options:
   --build                 Run 'flutter build' release compilation prior to packaging
+  --changelog <file>      Markdown notes shown once in the built APKs' "What's new" sheet (needs --build)
   --clean                 Run 'flutter clean' before building
   --project-dir <path>    Path to the Flutter project to package (default: this script's directory)
   --app-name <name>       Override the artifact name prefix (default: from pubspec.yaml)
@@ -46,6 +48,7 @@ With --build, any missing artifact fails the run (non-zero exit) instead of bein
 
 Example:
   ./release.sh android --build
+  ./release.sh android --build --changelog notes.md
 EOF
     exit 0
 }
@@ -54,6 +57,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         android|all) shift ;;
         --build) BUILD_FLAG=true; shift ;;
+        --changelog)
+            # Resolved now: the script changes directory below.
+            [[ -s "${2:-}" ]] || { echo "❌ Changelog file missing or empty: ${2:-}"; exit 1; }
+            CHANGELOG_FILE="$(realpath "$2")"; shift 2 ;;
         --clean) CLEAN_FLAG=true; shift ;;
         --project-dir) PROJECT_DIR="$(cd "$2" && pwd)"; shift 2 ;;
         --app-name) OVERRIDE_APP_NAME="$2"; shift 2 ;;
@@ -61,6 +68,11 @@ while [[ $# -gt 0 ]]; do
         *) echo "❌ Unknown argument: $1"; show_help ;;
     esac
 done
+
+if [[ -n "$CHANGELOG_FILE" && "$BUILD_FLAG" == false ]]; then
+    echo "❌ --changelog needs --build: it is compiled into the APK."
+    exit 1
+fi
 
 cd "$PROJECT_DIR"
 
@@ -181,6 +193,13 @@ package_android() {
         echo "🔑 Found env.json — compiling with $dart_define_flag"
     fi
 
+    local changelog_flag=()
+    if [[ -n "$CHANGELOG_FILE" ]]; then
+        # base64: the Dart compiler rejects a define with line breaks in it.
+        changelog_flag=("--dart-define=BUILD_CHANGELOG=$(base64 -w0 "$CHANGELOG_FILE")")
+        echo "📝 Changelog in the APKs: $CHANGELOG_FILE"
+    fi
+
     # This app defines `github` and `play` product flavors (see
     # android/app/build.gradle.kts): the APKs are the GitHub-release
     # distribution (checks GitHub for updates, no Google Play code) and the AAB
@@ -202,10 +221,10 @@ package_android() {
         BUILD_MARKER="$(mktemp)"
 
         echo "🔨 Building Android Split APKs..."
-        flutter build apk --release $apk_flavor_flag --split-per-abi $dart_define_flag
+        flutter build apk --release $apk_flavor_flag --split-per-abi $dart_define_flag "${changelog_flag[@]}"
 
         echo "🔨 Building Android Universal APK..."
-        flutter build apk --release $apk_flavor_flag $dart_define_flag
+        flutter build apk --release $apk_flavor_flag $dart_define_flag "${changelog_flag[@]}"
 
         echo "🔨 Building Android App Bundle (AAB)..."
         flutter build appbundle --release $aab_flavor_flag $dart_define_flag

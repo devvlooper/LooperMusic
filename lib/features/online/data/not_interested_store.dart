@@ -33,6 +33,7 @@ abstract final class NotInterestedStore {
             ),
         for (final j in (raw['feedback'] as List? ?? const []))
           if (j is Map)
+            // ignore: use_null_aware_elements (the parsed value is the key too)
             if (TasteFeedback.fromJson(j.cast<String, dynamic>()) case final f?)
               f.path: f,
       };

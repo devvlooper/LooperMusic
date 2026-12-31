@@ -12,6 +12,10 @@ class ConnectHistory extends ChangeNotifier {
   static const maxSongs = 200;
 
   final Map<String, List<ConnectTrackDescriptor>> _songs = {};
+
+  /// When each was last played together, by device and track. Missing for
+  /// songs from before this was kept.
+  final Map<String, Map<String, DateTime>> _playedAt = {};
   Future<void>? _loading;
   String? _lastPlayed;
 
@@ -19,13 +23,23 @@ class ConnectHistory extends ChangeNotifier {
     final stored = await LocalJsonStore.read(_storageKey);
     if (stored is! Map) return;
     for (final MapEntry(:key, :value) in stored.entries) {
-      if (key is String) _songs[key] = _read(value);
+      if (key is! String) continue;
+      _songs[key] = _read(value);
+      _playedAt[key] = {
+        if (value is List)
+          for (final entry in value)
+            if (entry case {'trackKey': String track, 'playedAt': int at})
+              track: DateTime.fromMillisecondsSinceEpoch(at),
+      };
     }
   }();
 
   /// Newest first.
   List<ConnectTrackDescriptor> songsOf(String deviceId) =>
       _songs[deviceId] ?? const [];
+
+  DateTime? playedAt(String deviceId, String trackKey) =>
+      _playedAt[deviceId]?[trackKey];
 
   /// [song] is playing here and on [deviceIds]. Called with every position
   /// tick, so the same song on the same devices returns at once.
@@ -41,7 +55,9 @@ class ConnectHistory extends ChangeNotifier {
       songs
         ..removeWhere((t) => t.trackKey == track.trackKey)
         ..insert(0, track);
-      if (songs.length > maxSongs) songs.removeLast();
+      final at = _playedAt[id] ??= {};
+      at[track.trackKey] = DateTime.now();
+      if (songs.length > maxSongs) at.remove(songs.removeLast().trackKey);
     }
     notifyListeners();
     await _save();
@@ -49,6 +65,7 @@ class ConnectHistory extends ChangeNotifier {
 
   Future<void> forget(String deviceId) async {
     await load();
+    _playedAt.remove(deviceId);
     if (_songs.remove(deviceId) != null) await _save();
     notifyListeners();
   }
@@ -68,6 +85,12 @@ class ConnectHistory extends ChangeNotifier {
 
   Future<void> _save() => LocalJsonStore.write(_storageKey, {
     for (final MapEntry(:key, :value) in _songs.entries)
-      key: [for (final track in value) track.toJson()],
+      key: [
+        for (final track in value)
+          {
+            ...track.toJson(),
+            'playedAt': ?playedAt(key, track.trackKey)?.millisecondsSinceEpoch,
+          },
+      ],
   });
 }

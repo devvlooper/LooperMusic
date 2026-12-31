@@ -29,6 +29,8 @@ class LocalJsonStore {
   }
 
   /// Initializes the store and preloads critical startup keys into memory.
+  /// A setting read only with [readSync] must be listed here, or it goes back
+  /// to its default on every restart.
   static Future<void> init([
     List<String> preloadKeys = const [
       'online_settings',
@@ -39,7 +41,13 @@ class LocalJsonStore {
       'online_artists_for_you_v1',
       'online_taste',
       'jelly_player',
+      'player_slide_up',
+      'player_full_screen',
+      'player_art_scale_v1',
+      'm3_art_v1',
+      'm3clover_lyrics_sheet_v1',
       'quality_badge_spot',
+      'connect_chat_how_read_v1',
       connectNotificationSkips,
     ],
   ]) async {

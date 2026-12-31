@@ -62,11 +62,14 @@ class AuthNotifier extends Notifier<AuthState> {
   /// Engine A: pick a GmsCore account and get a one-time web sign-in link
   /// for it (GmsCore asks the user to approve Looper the first time). The
   /// screen opens the link in the login WebView, which ends in cookies.
-  Future<({String url, String account})?> microgLink(MicrogInfo info) async {
-    final type = info.accountType!;
+  Future<({String url, String account})?> microgLink(
+    MicrogProvider provider,
+  ) async {
+    final type = provider.accountType!;
     try {
-      final account = await MicrogPlatform.chooseAccount(type)
-          .timeout(const Duration(seconds: 60));
+      final account = await MicrogPlatform.chooseAccount(
+        type,
+      ).timeout(const Duration(seconds: 60));
       if (account == null) return null;
       return (
         url: await MicrogPlatform.webloginUrl(

@@ -55,6 +55,7 @@ import '../lyrics/lyrics_route.dart';
 import 'android_expanded_player.dart';
 import 'expressive_player_widgets.dart';
 import 'favorite_button.dart';
+import 'm3_art_shape.dart';
 import 'now_playing_gestures_tutorial_sheet.dart';
 import 'player_lyric_line.dart';
 import 'player_style_picker.dart';
@@ -982,7 +983,10 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
     final showBadge = ref.watch(
       settingsProvider.select((s) => s.showQualityBadge),
     );
-    final artScale = ref.watch(playerArtScaleProvider);
+    final m3Art = ref.watch(
+      m3ArtProvider.select((m) => m[widget.style.name]!),
+    );
+    final artScale = m3Art.size;
     final c = M3StylePalette.fromAccent(accent, useAccent: useAccent);
     final qualityInfo = _m3QualityInfo(ref, song);
     final settings = ref.watch(settingsProvider);
@@ -1218,14 +1222,20 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
           );
         }
 
-        // A new shape per song (Scallop keeps its scalloped edge).
-        final shape = expressiveShapeForSong(song.path, widget.style.shapeSeed);
+        final shape = resolveM3Shape(m3Art.shape, song.path, widget.style);
+        final double fill = m3ShapeHeight(shape, m3Art.motion);
+        // What a screen taller than the design leaves over.
+        final double spare = math.max(
+          0,
+          h - safe.top - safe.bottom - 844 * s,
+        );
         Widget body;
         switch (widget.style) {
           case PlayerLayoutStyle.m3scallop:
             final double artH = ((hasLyrics ? 200 : 410) * s * artScale).clamp(
               140 * s,
-              455 * s,
+              // A two-line title needs the rest.
+              435 * s + spare,
             );
             body = Column(
               children: [
@@ -1234,39 +1244,55 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                   curve: AppCurves.standard,
                   height: artH + safe.top,
                   width: double.infinity,
-                  child: ClipPath(
-                    clipper: const ScallopEdgeClipper(),
-                    child: Stack(
+                  child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        _reportArt(
-                          _artGestures(
-                            _hero(
-                              _wrapVisualizer(
-                                _artImage(swipe: true),
-                                frontClipper: const ScallopEdgeClipper(),
-                              ),
-                            ),
-                          ),
+                        Padding(
+                          // Any shape but the full-width edge sits below the
+                          // buttons.
+                          padding: shape == M3ArtShape.edge
+                              ? EdgeInsets.zero
+                              : EdgeInsets.fromLTRB(
+                                  24 * s,
+                                  safe.top + 72 * s,
+                                  24 * s,
+                                  0,
+                                ),
+                          child: shape == M3ArtShape.edge
+                              ? _reportArt(
+                                  _artGestures(
+                                    _hero(_m3Art(m3Art, shape, isPlaying)),
+                                  ),
+                                )
+                              : _pastMargins(
+                                  342 * s * artScale,
+                                    fill,
+                                  _reportArt(
+                                    _artGestures(
+                                      _hero(_m3Art(m3Art, shape, isPlaying)),
+                                    ),
+                                  ),
+                                ),
                         ),
-                        IgnorePointer(
-                          child: Align(
-                            alignment: Alignment.topCenter,
-                            child: Container(
-                              height: 120 * s + safe.top,
-                              decoration: const BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Color(0x73000000),
-                                    Colors.transparent,
-                                  ],
+                        if (shape == M3ArtShape.edge)
+                          IgnorePointer(
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: Container(
+                                height: 120 * s + safe.top,
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0x73000000),
+                                      Colors.transparent,
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
                         Positioned(
                           left: 24 * s,
                           right: 24 * s,
@@ -1336,7 +1362,6 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                           ),
                       ],
                     ),
-                  ),
                 ),
                 Expanded(
                   child: Padding(
@@ -1594,7 +1619,11 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
             const textPrimary = Color(0xFFF5F5F2);
             const textSecondary = Color(0xFFB6B6B0);
             final double artSide = ((hasLyrics ? 116 : 320) * s * artScale)
-                .clamp(84 * s, 336 * s);
+                .clamp(
+                  84 * s,
+                  // What a two-line title leaves, plus a tall screen's rest.
+                  375 * s + spare,
+                );
 
             Widget actionDotBtn({
               required IconData icon,
@@ -1738,18 +1767,13 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                         child: AnimatedContainer(
                           duration: AppDurations.medium3,
                           curve: AppCurves.standard,
-                          width: artSide,
                           height: artSide,
-                          child: _reportArt(
-                            _artGestures(
-                              _hero(
-                                _wrapVisualizer(
-                                  Cookie12SpinningArt(
-                                    playing: isPlaying,
-                                    child: _artImage(swipe: true),
-                                  ),
-                                  frontClipper: const Cookie12Clipper(),
-                                ),
+                          child: _pastMargins(
+                            320 * s * artScale * (hasLyrics ? 116 / 320 : 1),
+                                    fill,
+                            _reportArt(
+                              _artGestures(
+                                _hero(_m3Art(m3Art, shape, isPlaying)),
                               ),
                             ),
                           ),
@@ -2305,34 +2329,13 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Expanded(
-                                  child: Center(
-                                    // Max size first: under a tight
-                                    // AspectRatio it was ignored.
-                                    child: ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxWidth: 290 * s * artScale,
-                                        maxHeight: 290 * s * artScale,
-                                      ),
-                                      child: AspectRatio(
-                                        aspectRatio: 1,
-                                        child: _reportArt(
-                                          _artGestures(
-                                            _hero(
-                                              _wrapVisualizer(
-                                                ClipPath(
-                                                  clipper:
-                                                      ExpressiveShapeClipper(
-                                                        shape,
-                                                      ),
-                                                  child: _artImage(swipe: true),
-                                                ),
-                                                frontClipper:
-                                                    ExpressiveShapeClipper(
-                                                      shape,
-                                                    ),
-                                              ),
-                                            ),
-                                          ),
+                                  child: _pastMargins(
+                                    290 * s * artScale,
+                                    fill,
+                                    _reportArt(
+                                      _artGestures(
+                                        _hero(
+                                          _m3Art(m3Art, shape, isPlaying),
                                         ),
                                       ),
                                     ),
@@ -2385,7 +2388,7 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                                   width: 56 * s,
                                   height: 56 * s,
                                   child: ClipPath(
-                                    clipper: ExpressiveShapeClipper(shape),
+                                    clipper: m3ShapeClipper(shape),
                                     child: _artImage(),
                                   ),
                                 ),
@@ -2565,7 +2568,7 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                                       width: 64 * s,
                                       height: 64 * s,
                                       child: ClipPath(
-                                        clipper: ExpressiveShapeClipper(shape),
+                                        clipper: m3ShapeClipper(shape),
                                         child: _artImage(),
                                       ),
                                     ),
@@ -2618,45 +2621,13 @@ class _StyledPlayerLayoutState extends ConsumerState<StyledPlayerLayout>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Expanded(
-                                  child: Center(
-                                    // Max size first: under a tight
-                                    // AspectRatio it was ignored.
-                                    child: ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxWidth: 334 * s * artScale,
-                                        maxHeight: 334 * s * artScale,
-                                      ),
-                                      child: AspectRatio(
-                                        aspectRatio: 1,
-                                        child: _reportArt(
-                                          _artGestures(
-                                            _hero(
-                                              AnimatedSwitcher(
-                                                duration: const Duration(
-                                                  milliseconds: 320,
-                                                ),
-                                                child: _wrapVisualizer(
-                                                  ClipPath(
-                                                    key: ValueKey((
-                                                      song.id,
-                                                      shape,
-                                                    )),
-                                                    clipper:
-                                                        ExpressiveShapeClipper(
-                                                          shape,
-                                                        ),
-                                                    child: _artImage(
-                                                      swipe: true,
-                                                    ),
-                                                  ),
-                                                  frontClipper:
-                                                      ExpressiveShapeClipper(
-                                                        shape,
-                                                      ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
+                                  child: _pastMargins(
+                                    334 * s * artScale,
+                                    fill,
+                                    _reportArt(
+                                      _artGestures(
+                                        _hero(
+                                          _m3Art(m3Art, shape, isPlaying),
                                         ),
                                       ),
                                     ),
@@ -3042,6 +3013,34 @@ mixin _StyledArt<T extends ConsumerStatefulWidget>
     playerStyle: _style.name,
     child: child,
   );
+
+  /// [child] as a square of [side], wider than the page's margins if need be
+  /// but never taller than its room, where the buttons and the title are.
+  /// [fill] is the share of the square's height its shape takes.
+  Widget _pastMargins(double side, double fill, Widget child) => LayoutBuilder(
+    builder: (context, box) => OverflowBox(
+      minWidth: 0,
+      minHeight: 0,
+      maxWidth: double.infinity,
+      maxHeight: double.infinity,
+      child: SizedBox.square(
+        dimension: math.min(side, box.maxHeight / fill),
+        child: child,
+      ),
+    ),
+  );
+
+  /// An M3 style's cover: its shape and motion, with the visualizer on top.
+  Widget _m3Art(M3ArtOptions options, M3ArtShape shape, bool playing) =>
+      M3ShapedArt(
+        shape: shape,
+        motion: options.motion,
+        speed: options.speed,
+        playing: playing,
+        builder: (art, outline) => _wrapVisualizer(art, frontClipper: outline),
+        child: _artImage(swipe: true),
+      );
+
   late final AnimationController _artSnap = AnimationController.unbounded(
     vsync: this,
   )..addListener(() => _artSwipe.value = _artSnap.value);
@@ -5731,10 +5730,8 @@ class _StyledLandscapeLayoutState extends ConsumerState<StyledLandscapeLayout>
     final c = M3StylePalette.fromAccent(accent, useAccent: useAccent);
     final fade = widget.fadeWithSlide;
 
-    final ExpressiveArtShape shape = expressiveShapeForSong(
-      song.path,
-      style.shapeSeed,
-    );
+    final m3Art = ref.watch(m3ArtProvider.select((m) => m[style.name]!));
+    final M3ArtShape shape = resolveM3Shape(m3Art.shape, song.path, style);
     final bool usesWavySeek =
         style == PlayerLayoutStyle.m3wavy || style == PlayerLayoutStyle.m3burst;
 
@@ -5744,15 +5741,7 @@ class _StyledLandscapeLayoutState extends ConsumerState<StyledLandscapeLayout>
         final EdgeInsets safe = MediaQuery.paddingOf(context);
         final f = _LandFrame(size, safe);
         final double s = f.s;
-        final double artScale =
-            (style == PlayerLayoutStyle.capsule ||
-                style == PlayerLayoutStyle.m3wavy ||
-                style == PlayerLayoutStyle.m3scallop ||
-                style == PlayerLayoutStyle.m3clover ||
-                style == PlayerLayoutStyle.m3burst)
-            ? ref.watch(playerArtScaleProvider)
-            : 1.0;
-        final double artSide = (310 * s * artScale).clamp(
+        final double artSide = (310 * s * m3Art.size).clamp(
           180 * s,
           size.height - 48 * s,
         );
@@ -5764,39 +5753,6 @@ class _StyledLandscapeLayoutState extends ConsumerState<StyledLandscapeLayout>
           f.x(39),
           math.max(f.y(39) - 24, safe.top) + 24,
         );
-
-        Widget buildArt() {
-          if (style == PlayerLayoutStyle.m3scallop) {
-            return _wrapVisualizer(
-              ClipPath(
-                clipper: const ScallopEdgeClipper(),
-                child: _artImage(swipe: true),
-              ),
-              frontClipper: const ScallopEdgeClipper(),
-            );
-          }
-          if (style == PlayerLayoutStyle.m3clover) {
-            return _wrapVisualizer(
-              Cookie12SpinningArt(
-                playing: isPlaying,
-                child: _artImage(swipe: true),
-              ),
-              frontClipper: const Cookie12Clipper(),
-            );
-          }
-          final artShape = shape;
-          return _wrapVisualizer(
-            AnimatedSwitcher(
-              duration: AppDurations.medium2,
-              child: ClipPath(
-                key: ValueKey((song.id, artShape)),
-                clipper: ExpressiveShapeClipper(artShape),
-                child: _artImage(swipe: true),
-              ),
-            ),
-            frontClipper: ExpressiveShapeClipper(artShape),
-          );
-        }
 
         Widget playBtn() {
           if (style == PlayerLayoutStyle.m3burst) {
@@ -5891,25 +5847,16 @@ class _StyledLandscapeLayoutState extends ConsumerState<StyledLandscapeLayout>
                     ),
               const FluidSectionMotion(0.25, 0.90, slide: false),
             ),
-            if (style == PlayerLayoutStyle.m3scallop)
+            if (shape == M3ArtShape.edge)
               Positioned(
                 left: 0,
                 top: 0,
                 bottom: 0,
                 width: artLeft + artSide,
-                child: ClipPath(
-                  clipper: const ScallopEdgeClipper(),
-                  child: Stack(
+                child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      _artGestures(
-                        _hero(
-                          _wrapVisualizer(
-                            _artImage(swipe: true),
-                            frontClipper: const ScallopEdgeClipper(),
-                          ),
-                        ),
-                      ),
+                      _artGestures(_hero(_m3Art(m3Art, shape, isPlaying))),
                       if (ref.watch(
                         settingsProvider.select((s) => s.showQualityBadge),
                       ))
@@ -5949,7 +5896,6 @@ class _StyledLandscapeLayoutState extends ConsumerState<StyledLandscapeLayout>
                         ),
                     ],
                   ),
-                ),
               )
             else
               Positioned(
@@ -5957,7 +5903,7 @@ class _StyledLandscapeLayoutState extends ConsumerState<StyledLandscapeLayout>
                 top: artTop,
                 width: artSide,
                 height: artSide,
-                child: _artGestures(_hero(buildArt())),
+                child: _artGestures(_hero(_m3Art(m3Art, shape, isPlaying))),
               ),
             Positioned(
               left: rightLeft,

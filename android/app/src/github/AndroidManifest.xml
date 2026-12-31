@@ -22,6 +22,7 @@
          name the GmsCore builds we look for. -->
     <queries>
         <package android:name="app.revanced.android.gms" />
+        <package android:name="app.morphe.android.gms" />
         <package android:name="com.google.android.gms" />
         <package android:name="com.mgoogle.android.gms" />
     </queries>

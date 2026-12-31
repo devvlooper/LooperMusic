@@ -244,7 +244,7 @@ class LoggerHelper {
   static Future<String> saveCrashLog(String error, StackTrace? stack) async {
     final timestamp = DateTime.now().toIso8601String();
     final crashContent =
-        '=== LOOPER PLAYER CRASH REPORT ===\n'
+        '=== LOOPER MUSIC CRASH REPORT ===\n'
         'Timestamp: $timestamp\n'
         'OS: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})\n'
         'Error: $error\n'

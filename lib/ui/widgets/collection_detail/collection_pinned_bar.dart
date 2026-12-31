@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:looper_player/features/settings/presentation/providers/settings_notifier.dart';
+import 'package:looper_player/ui/widgets/common/top_bar_blur.dart';
 import 'package:looper_player/core/services/storage/db_service.dart';
 import 'package:looper_player/core/theme/app_fonts.dart';
 import 'package:looper_player/features/playlists/presentation/widgets/playlist_artwork.dart';
@@ -22,6 +25,7 @@ class CollectionPinnedBar extends SliverPersistentHeaderDelegate {
     this.playlist,
     this.onAdd,
     this.actionIcon,
+    this.statusBarInset,
   });
 
   /// Top padding + button + bottom padding, as on the Songs/Library tabs.
@@ -37,11 +41,17 @@ class CollectionPinnedBar extends SliverPersistentHeaderDelegate {
   final VoidCallback? onAdd;
   final IconData? actionIcon;
 
-  @override
-  double get minExtent => height;
+  /// Set to have the bar reach up under the status bar with Home's status
+  /// bar blur (the page must then not be inset from the top).
+  final double? statusBarInset;
+
+  double get _extent => height + (statusBarInset ?? 0);
 
   @override
-  double get maxExtent => height;
+  double get minExtent => _extent;
+
+  @override
+  double get maxExtent => _extent;
 
   @override
   Widget build(
@@ -128,7 +138,7 @@ class _PinnedBarState extends State<_PinnedBar> {
       final measured = titleBottom - barTop + _offset;
       // Off-screen slivers can report stale positions; trust only a title
       // that is actually near the viewport.
-      if (titleBottom - barTop < -CollectionPinnedBar.height) return;
+      if (titleBottom - barTop < -widget.delegate._extent) return;
       if (_titleBottom == null || (measured - _titleBottom!).abs() > 0.5) {
         _titleBottom = measured;
         _update();
@@ -143,7 +153,7 @@ class _PinnedBarState extends State<_PinnedBar> {
     final titleBottom = _titleBottom;
     if (titleBottom != null) {
       // Starts as the title's lower half meets the bar, done 44 px later.
-      final start = titleBottom - CollectionPinnedBar.height - 18;
+      final start = titleBottom - widget.delegate._extent - 18;
       reveal = ((offset - start) / 44).clamp(0.0, 1.0);
     }
     final next = (background, reveal);
@@ -158,85 +168,102 @@ class _PinnedBarState extends State<_PinnedBar> {
       builder: (context, progress, _) {
         final (background, reveal) = progress;
         final t = AppCurves.standard.transform(reveal);
-        return HeaderBackdrop(
-          progress: background,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: Colors.white.withValues(alpha: 0.06 * t),
-                ),
+        final bar = DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: Colors.white.withValues(alpha: 0.06 * t),
               ),
             ),
-            child: BackdropGroup(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.s16,
-                  AppSpacing.s16,
-                  AppSpacing.s16,
-                  AppSpacing.s12,
-                ),
-                child: Row(
-                  children: [
-                    PremiumSection(
-                      useExpanded: false,
-                      borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                      width: 48,
-                      height: 48,
-                      backgroundColor: Colors.white.withValues(alpha: 0.04),
-                      useBlur: true,
-                      onTap: d.onBack,
-                      child: const Icon(
-                        LucideIcons.chevronLeft,
-                        color: Colors.white,
-                        size: 20,
-                      ),
+          ),
+          child: BackdropGroup(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.s16,
+                AppSpacing.s16 + (d.statusBarInset ?? 0),
+                AppSpacing.s16,
+                AppSpacing.s12,
+              ),
+              child: Row(
+                children: [
+                  PremiumSection(
+                    useExpanded: false,
+                    borderRadius: BorderRadius.circular(AppRadius.xxxl),
+                    width: 48,
+                    height: 48,
+                    backgroundColor: Colors.white.withValues(alpha: 0.04),
+                    useBlur: true,
+                    onTap: d.onBack,
+                    child: const Icon(
+                      LucideIcons.chevronLeft,
+                      color: Colors.white,
+                      size: 20,
                     ),
-                    Expanded(
-                      child: IgnorePointer(
-                        ignoring: t == 0,
-                        child: Opacity(
-                          opacity: t,
-                          child: Transform.translate(
-                            offset: Offset(0, 10 * (1 - t)),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.s12,
-                              ),
-                              child: _MiniTitle(delegate: d, scale: t),
+                  ),
+                  Expanded(
+                    child: IgnorePointer(
+                      ignoring: t == 0,
+                      child: Opacity(
+                        opacity: t,
+                        child: Transform.translate(
+                          offset: Offset(0, 10 * (1 - t)),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.s12,
                             ),
+                            child: _MiniTitle(delegate: d, scale: t),
                           ),
                         ),
                       ),
                     ),
-                    if (d.onAdd != null)
-                      PremiumSection(
-                        useExpanded: false,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(AppRadius.ml),
-                          bottomLeft: Radius.circular(AppRadius.ml),
-                          topRight: Radius.circular(AppRadius.x5l),
-                          bottomRight: Radius.circular(AppRadius.x5l),
-                        ),
-                        width: 48,
-                        height: 48,
-                        backgroundColor: Colors.white.withValues(alpha: 0.04),
-                        useBlur: true,
-                        onTap: d.onAdd,
-                        child: Icon(
-                          d.actionIcon ?? LucideIcons.plus,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                      )
-                    else
-                      // Keeps the cover and name centred between the edges.
-                      const SizedBox(width: 48),
-                  ],
-                ),
+                  ),
+                  if (d.onAdd != null)
+                    PremiumSection(
+                      useExpanded: false,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(AppRadius.ml),
+                        bottomLeft: Radius.circular(AppRadius.ml),
+                        topRight: Radius.circular(AppRadius.x5l),
+                        bottomRight: Radius.circular(AppRadius.x5l),
+                      ),
+                      width: 48,
+                      height: 48,
+                      backgroundColor: Colors.white.withValues(alpha: 0.04),
+                      useBlur: true,
+                      onTap: d.onAdd,
+                      child: Icon(
+                        d.actionIcon ?? LucideIcons.plus,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    )
+                  else
+                    // Keeps the cover and name centred between the edges.
+                    const SizedBox(width: 48),
+                ],
               ),
             ),
           ),
+        );
+        if (d.statusBarInset == null) {
+          return HeaderBackdrop(progress: background, child: bar);
+        }
+        return Consumer(
+          builder: (context, ref, child) {
+            final (blur, sigma) = ref.watch(
+              settingsProvider.select(
+                (s) => (s.statusBarBlur, s.statusBarBlurSigma),
+              ),
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                TopBarBlur(blur: blur, t: background, sigma: sigma),
+                child!,
+              ],
+            );
+          },
+          child: bar,
         );
       },
     );

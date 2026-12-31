@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:isar_community/isar.dart';
 import 'package:looper_player/core/services/haptics/app_haptics.dart';
 import 'package:looper_player/core/services/storage/db_service.dart';
@@ -11,6 +12,7 @@ import 'package:looper_player/core/theme/app_fonts.dart';
 import 'package:looper_player/core/utils/l10n.dart';
 import 'package:looper_player/features/connect/connect_runtime.dart';
 import 'package:looper_player/features/connect/presentation/connect_ui.dart';
+import 'package:looper_player/features/library/domain/play_history.dart';
 import 'package:looper_player/features/library/presentation/widgets/songs/songs_list.dart';
 import 'package:looper_player/features/online/data/account_data_sync.dart';
 import 'package:looper_player/features/online/data/online_downloader.dart';
@@ -21,6 +23,7 @@ import 'package:looper_player/features/online/presentation/online_widgets.dart';
 import 'package:looper_player/features/settings/presentation/providers/settings_notifier.dart';
 import 'package:looper_player/l10n/app_localizations.dart';
 import 'package:looper_player/ui/widgets/common/filter_pill.dart';
+import 'package:looper_player/ui/widgets/sheets/app_bottom_sheet.dart';
 import 'package:looper_player/ui/widgets/common/app_loading_indicator.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:looper_player/ui/android/tabs/library/categories/category_detail_wrapper.dart'
@@ -84,9 +87,16 @@ class _PagedSongsView extends ConsumerWidget {
             : SongsList(
                 // New page: fresh list scrolled to the top.
                 key: ValueKey(
-                  '${paged.deviceId ?? paged.source}-${paged.page}',
+                  '${paged.deviceId ?? paged.source}-${paged.page}'
+                  '-${paged.groupBy}-${paged.when}',
                 ),
                 songs: paged.items,
+                sections: kind == PagedQueryKind.history
+                    ? _sections(context, paged)
+                    : null,
+                played: kind == PagedQueryKind.history
+                    ? _played(context, paged)
+                    : null,
                 totalCount: paged.total,
                 onRefresh: notifier.refresh,
                 resolveQueue: notifier.fetchAll,
@@ -176,6 +186,13 @@ class _PagedSongsView extends ConsumerWidget {
 
   Widget _emptyList(BuildContext context, PagedSongs paged) {
     final id = paged.deviceId;
+    if (paged.when != HistoryWhen.any && paged.unplayable == 0) {
+      return _buildEmpty(
+        context,
+        emptyIcon,
+        context.l10n.analyzeNothingInPeriod,
+      );
+    }
     if (id == null) return _buildEmpty(context, emptyIcon, emptyText);
     final name = ConnectRuntime.instance.availableTargets
         .where((t) => t.device.deviceId == id)
@@ -189,6 +206,146 @@ class _PagedSongsView extends ConsumerWidget {
           : context.l10n.connectHistoryTogether(
               connectPeerTitle(id, name ?? ''),
             ),
+    );
+  }
+}
+
+List<SongSection> _sections(BuildContext context, PagedSongs paged) {
+  final l10n = context.l10n;
+  String title(HistoryGroup group) => switch (paged.groupBy) {
+    HistoryGroupBy.artist => group.name ?? l10n.unknownArtist,
+    HistoryGroupBy.album => group.name ?? l10n.unknownAlbum,
+    HistoryGroupBy.day => switch (group.day) {
+      final day? => _dayLabel(context, day),
+      _ when paged.deviceId != null => l10n.historyEarlier,
+      _ => l10n.historyFromAccount,
+    },
+  };
+  final sections = <SongSection>[];
+  HistoryGroup? current;
+  for (final HistoryRow(:group) in paged.rows) {
+    if (identical(group, current)) {
+      final last = sections.removeLast();
+      sections.add((
+        title: last.title,
+        detail: last.detail,
+        length: last.length + 1,
+      ));
+    } else {
+      current = group;
+      sections.add((
+        title: title(group),
+        detail: l10n.playsCount(group.plays),
+        length: 1,
+      ));
+    }
+  }
+  return sections;
+}
+
+/// The time under a day, else the day.
+List<SongPlayed> _played(BuildContext context, PagedSongs paged) => [
+  for (final HistoryRow(:at, :plays) in paged.rows)
+    (
+      at: at == null
+          ? null
+          : paged.groupBy == HistoryGroupBy.day
+          ? TimeOfDay.fromDateTime(at).format(context)
+          : _dayLabel(context, at, short: true),
+      plays: plays,
+    ),
+];
+
+String _dayLabel(BuildContext context, DateTime at, {bool short = false}) {
+  final today = DateUtils.dateOnly(DateTime.now());
+  final day = DateUtils.dateOnly(at);
+  if (day == today) return context.l10n.connectChatToday;
+  if (day == DateUtils.addDaysToDate(today, -1)) {
+    return context.l10n.connectChatYesterday;
+  }
+  final locale = Localizations.localeOf(context).toString();
+  final sameYear = day.year == today.year;
+  final format = short
+      ? (sameYear ? DateFormat.MMMd(locale) : DateFormat.yMMMd(locale))
+      : (sameYear ? DateFormat.MMMMEEEEd(locale) : DateFormat.yMMMMd(locale));
+  return format.format(day);
+}
+
+/// History's filter button: when it was played, and how it is grouped.
+/// Stays open, so both can be set at once.
+void showHistoryFilterSheet(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (context) => const _HistoryFilterSheet(),
+  );
+}
+
+class _HistoryFilterSheet extends ConsumerWidget {
+  const _HistoryFilterSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final provider = pagedSongsProvider(PagedQueryKind.history);
+    final paged = ref.watch(provider).value;
+    final notifier = ref.read(provider.notifier);
+    final accent = ref.watch(settingsProvider).accent;
+
+    Widget choices<T>(
+      String title,
+      T? picked,
+      List<(T, String)> options,
+      void Function(T) onPick,
+    ) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppSpacing.s12,
+      children: [
+        Text(
+          title,
+          style: AppFonts.jostStyle(
+            color: Colors.white60,
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        Wrap(
+          spacing: AppSpacing.s8,
+          runSpacing: AppSpacing.s8,
+          children: [
+            for (final (value, label) in options)
+              FilterPill(
+                label: label,
+                isSelected: picked == value,
+                accent: accent,
+                onTap: () => onPick(value),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    return AppBottomSheetContainer(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppSpacing.s24,
+        children: [
+          choices(l10n.historyWhen, paged?.when, [
+            (HistoryWhen.any, l10n.historyAnyTime),
+            (HistoryWhen.today, l10n.connectChatToday),
+            (HistoryWhen.week, l10n.last7Days),
+            (HistoryWhen.month, l10n.last30Days),
+          ], notifier.setWhen),
+          choices(l10n.historyGroupBy, paged?.groupBy, [
+            (HistoryGroupBy.day, l10n.historyDay),
+            (HistoryGroupBy.artist, l10n.artist),
+            (HistoryGroupBy.album, l10n.album),
+          ], notifier.setGroupBy),
+        ],
+      ),
     );
   }
 }

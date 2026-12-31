@@ -303,13 +303,11 @@ sendRelinkRequest(String endpoint, String body) async {
   }
 }
 
-const _invitePageHost = 'looper-player.web.app';
-
 /// Checks outgoing IPv6 to the invite page without sending the invite.
 Future<bool> canReachInvitePageOverIPv6() async {
   try {
     final addresses = await InternetAddress.lookup(
-      _invitePageHost,
+      invitePageHost,
       type: InternetAddressType.IPv6,
     ).timeout(const Duration(seconds: 2));
     final results = await Future.wait(
@@ -342,7 +340,7 @@ Future<String> shareableLink(String link, {Uri? page}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
   try {
     final request = await client.headUrl(
-      page ?? Uri.https(_invitePageHost, '/j'),
+      page ?? Uri.https(invitePageHost, '/j'),
     );
     final response = await request.close().timeout(const Duration(seconds: 3));
     if (response.statusCode == HttpStatus.ok) return webLink(link);
