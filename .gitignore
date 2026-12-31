@@ -98,3 +98,12 @@ AGENT_HANDOFF.md
 .gemini/
 .superpowers/
 third_party/metadata_god/target/
+server/connect-signal/.wrangler/
+third_party/metadata_god/android/.gradle/
+
+# Day-by-day working notes, and any other local copy of the secrets.
+/note.md
+/env.*.json
+/env.json.example
+/env.json.bak
+.env.*
