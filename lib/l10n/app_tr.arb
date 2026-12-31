@@ -483,6 +483,8 @@
   "updateLibraryIndexing": "Kütüphane dosyaları dizinini güncelle",
   "useAbsoluteBlackBg": "Arka planlar için mutlak siyah kullanın",
   "useStaticTextTimestamps": "İlerleme süresi için yuvarlanan animasyon yerine statik metin kullanın",
+  "coverBend": "Şarkılar arasında yumuşak kıvrım",
+  "coverBendDesc": "Tam genişlikteki kapaklar, kaydırdıkça bükülen yumuşak bir kenarla değişir. Kapalıyken düz kaydırma kullanılır",
   "playerSlideUp": "Yukarı kayan oynatıcı",
   "playerSlideUpDesc": "Şu an çalan ekranı, önce kapak olmak üzere tek parça yukarı kayar. Kapalıyken eski açılış kullanılır",
   "jellyPlayer": "Jöle Oynatıcı",

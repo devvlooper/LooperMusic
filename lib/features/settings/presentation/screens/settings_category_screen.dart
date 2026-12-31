@@ -260,6 +260,15 @@ class SettingsCategoryScreen extends ConsumerWidget {
               playerStyle,
               part: false,
             ),
+            if (settings.showCoverBend(
+              playerStyle,
+              immersiveArt: ref.watch(
+                animatedArtworkSettingsProvider.select(
+                  (s) => s.immersiveBackground,
+                ),
+              ),
+            ))
+              const CoverBendTile(),
             const PlayerSlideUpTile(),
             const JellyPlayerTile(),
             if (settings.showPlayerLyricLine(playerStyle)) ...[

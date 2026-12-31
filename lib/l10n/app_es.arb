@@ -483,6 +483,8 @@
   "updateLibraryIndexing": "Actualizar la indexación de archivos de la biblioteca",
   "useAbsoluteBlackBg": "Usar negro absoluto para los fondos",
   "useStaticTextTimestamps": "Usar texto estático en lugar de animación para la duración del progreso",
+  "coverBend": "Curva suave entre canciones",
+  "coverBendDesc": "Las portadas a todo el ancho cambian con un borde suave que se curva al deslizar. Desactivado: deslizamiento simple",
   "playerSlideUp": "Reproductor deslizante",
   "playerSlideUpDesc": "La reproducción sube como una sola hoja, con la portada primero. Desactivado: la apertura anterior",
   "jellyPlayer": "Reproductor gelatina",

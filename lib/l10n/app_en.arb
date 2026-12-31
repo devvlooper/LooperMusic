@@ -547,6 +547,8 @@
   "updateLibraryIndexing": "Update library files indexing",
   "useAbsoluteBlackBg": "Use absolute black for backgrounds",
   "useStaticTextTimestamps": "Use static text instead of rolling animation for progress duration",
+  "coverBend": "Soft bend between songs",
+  "coverBendDesc": "Full-width covers change with a soft edge that bends as you swipe. Off uses the plain slide",
   "playerSlideUp": "Slide-up player",
   "playerSlideUpDesc": "Now Playing slides up as one sheet, cover first. Off uses the old opening",
   "jellyPlayer": "Jelly Player",

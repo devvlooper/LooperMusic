@@ -483,6 +483,8 @@
   "updateLibraryIndexing": "Aggiorna l'indicizzazione dei file della libreria",
   "useAbsoluteBlackBg": "Usa nero assoluto per gli sfondi",
   "useStaticTextTimestamps": "Usa testo statico invece dell'animazione per il tempo di riproduzione",
+  "coverBend": "Curva morbida tra i brani",
+  "coverBendDesc": "Le copertine a tutta larghezza cambiano con un bordo morbido che si piega mentre scorri. Disattivato: scorrimento semplice",
   "playerSlideUp": "Player a scorrimento",
   "playerSlideUpDesc": "La riproduzione sale come un unico foglio, con la copertina per prima. Disattivato: la vecchia apertura",
   "jellyPlayer": "Player gelatina",
