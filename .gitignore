@@ -98,7 +98,7 @@ AGENT_HANDOFF.md
 .gemini/
 .superpowers/
 third_party/metadata_god/target/
-server/connect-signal/.wrangler/
+/server/
 third_party/metadata_god/android/.gradle/
 
 # Day-by-day working notes, and any other local copy of the secrets.
@@ -107,3 +107,7 @@ third_party/metadata_god/android/.gradle/
 /env.json.example
 /env.json.bak
 .env.*
+
+# Local only: the old Connect server, design preview and AI tool notes.
+/tool/
+/CLAUDE.md
