@@ -281,6 +281,9 @@ Every other package is listed in [pubspec.yaml](pubspec.yaml).
 | Project | What it does for Looper |
 | :--- | :--- |
 | [Koda](https://github.com/Ivorisnoob/Koda) by Ivorisnoob | Its documented InnerTube findings and failure history shaped the stream resolver and cache. Looper's Dart implementation was written from those notes, not from Koda's Kotlin |
+| [Monochrome](https://github.com/monochrome-music/monochrome) by monochrome-music (Apache-2.0) | Audio source for lossless FLAC streams |
+| [Echo Music](https://github.com/EchoMusicApp/Echo-Music) by EchoMusicApp (GPL-3.0) | Looper's Monochrome client is adapted from its code |
+| [JioSaavn](https://www.jiosaavn.com) | Audio source |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Reference for client identities and stream resolution |
 | [Inzx](https://github.com/nirmaleeswar30/Inzx) | Reference for AutoEQ and several lyrics sources |
 | [microG](https://microg.org) and [ReVanced GmsCore](https://github.com/ReVanced/GmsCore) | Account sign-in without Google Play Services |
