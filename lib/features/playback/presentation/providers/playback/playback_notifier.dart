@@ -135,6 +135,12 @@ class Playback extends _$Playback {
   List<Song> _originalPlaylist = [];
   int _currentIndex = -1;
   bool _isTransitioning = false;
+
+  /// The new song is on screen but the player still has the old one open
+  /// (its fade, or the stream address being looked up). The old song's
+  /// reports are ignored until then: they threw the seek bar back to where
+  /// the old song was, and it dropped to 0:00 again once the new one opened.
+  bool _awaitingOpen = false;
   bool isRemoteUpdate = false;
   bool _playbackDisposed = false;
   PlaybackState? _localStateBeforeRemote;
@@ -928,6 +934,7 @@ class Playback extends _$Playback {
       // other device's: each phone then played a different song.
       _loadGeneration++;
       _isTransitioning = false;
+      _awaitingOpen = false;
       _remotePositionTimer?.cancel();
       _remotePositionTimer = null;
       ref
@@ -1629,7 +1636,7 @@ class Playback extends _$Playback {
     _subscriptions.add(
       p.stream.position.skip(1).listen((position) {
         unawaited(_checkpointListenedTimeIfDue());
-        if (state.isRemoteControl || _localHold) return;
+        if (state.isRemoteControl || _localHold || _awaitingOpen) return;
         if (!state.isScrubbing) {
           // seek() already set state.position to the seek target the
           // instant it was called, before the native player actually
@@ -1816,7 +1823,9 @@ class Playback extends _$Playback {
             _ltTrackKey == state.remoteTrackKey) {
           state = state.copyWith(duration: duration);
         }
-        if (!state.isRemoteControl && duration != Duration.zero) {
+        if (!state.isRemoteControl &&
+            !_awaitingOpen &&
+            duration != Duration.zero) {
           state = state.copyWith(
             duration: duration,
             buffer: _eofCached && state.isStreaming ? duration : state.buffer,
@@ -2964,6 +2973,7 @@ class Playback extends _$Playback {
       }
     } finally {
       if (loadId == _loadGeneration) {
+        _awaitingOpen = false; // also when it failed to open
         int attempts = 0;
 
         while (!_pendingCompletion &&
@@ -3004,6 +3014,7 @@ class Playback extends _$Playback {
 
     _lastWidgetLyricLine = '';
     ref.read(lyricsSearchQueryProvider.notifier).clear();
+    _awaitingOpen = true;
     state = state.copyWith(
       currentSong: song,
       duration: song.duration != null
@@ -3085,6 +3096,9 @@ class Playback extends _$Playback {
           headers: source.headers,
           onlineLoudnessGain: onlineLoudnessGain,
           logPath: song.path,
+          onOpened: () {
+            if (crossfadeId == _loadGeneration) _awaitingOpen = false;
+          },
         );
     if (song.isRemote) _onlineFailStreak = 0;
     if (_scansCues && crossfadeId == _loadGeneration) {

@@ -631,6 +631,9 @@ class AudioService {
     Map<String, String> headers = const {},
     double? onlineLoudnessGain,
     String? logPath,
+    // Called once the previous file is gone: every report of the player
+    // after this belongs to [path].
+    void Function()? onOpened,
   }) async {
     _onlineLoudnessGain = onlineLoudnessGain ?? 0.0;
     // Always set both properties on every open so a previous YouTube client
@@ -709,6 +712,7 @@ class AudioService {
     // EQ is now applied via the playlist stream listener (deferred to FILE_LOADED)
     // so we do NOT call setEqualizerGains() here — that would race the empty playlist.
     await player.open(media, play: play);
+    onOpened?.call();
     if (play && !player.state.playback.playing) {
       await player.play();
     }
