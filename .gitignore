@@ -111,3 +111,4 @@ third_party/metadata_god/android/.gradle/
 # Local only: the old Connect server, design preview and AI tool notes.
 /tool/
 /CLAUDE.md
+/android/key.properties.example

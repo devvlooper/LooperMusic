@@ -228,7 +228,7 @@ Contributions are welcome, whether it's a bug fix, a new feature, a translation 
    ```bash
    dart run build_runner build
    ```
-6. Run `flutter analyze` and `flutter test` before you open a pull request, and describe what you changed and how you tested it.
+6. Run `flutter analyze` before you open a pull request, and describe what you changed and how you tested it.
 
 ### Translations
 All app text lives in `lib/l10n/app_<language>.arb`. To fix a translation, edit that file. To add a new language, copy `app_en.arb` to your language's code and translate the values. Leave the keys and the `{placeholders}` as they are.
